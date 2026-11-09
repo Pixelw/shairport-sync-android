@@ -7,10 +7,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.ServiceConnection
+import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.text.format.DateFormat
 import android.view.View
 import android.view.WindowManager
@@ -46,6 +50,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -100,7 +105,8 @@ class PlayerV2Activity : ComponentActivity(), SPSCompanionService.Observer {
     private var bound = false
     private var automatic = false
     private var sessionObserved = false
-    private var screen by mutableStateOf(PlayerSnapshot())
+    private var screen by mutableStateOf(DisplaySnapshot())
+    private val controlsState = mutableStateOf(ControlsSnapshot())
     private val binding = object : ServiceConnection {
         /** 绑定成功后订阅服务主线程快照。 */
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
@@ -112,7 +118,7 @@ class PlayerV2Activity : ComponentActivity(), SPSCompanionService.Observer {
         override fun onServiceDisconnected(name: ComponentName) {
             service?.unobserve(this@PlayerV2Activity)
             service = null
-            screen = screen.copy(
+            controlsState.value = controlsState.value.copy(
                 previous = false, transport = false, next = false,
                 message = "与 SPS 的连接已中断"
             )
@@ -143,7 +149,7 @@ class PlayerV2Activity : ComponentActivity(), SPSCompanionService.Observer {
                 finishAndRemoveTask()
             }
         })
-        setContent { PlayerScreen(screen) { service?.command(it) } }
+        setContent { PlayerScreen(screen, controlsState) { service?.command(it) } }
         startForegroundService(Intent(this, SPSCompanionService::class.java))
     }
 
@@ -198,10 +204,12 @@ class PlayerV2Activity : ComponentActivity(), SPSCompanionService.Observer {
         val device = state?.device.orEmpty()
         val senderDisconnected = !waiting &&
             (state.connection == 0 || (state.connection < 0 && state.state == "stopped"))
-        screen = PlayerSnapshot(
+        screen = DisplaySnapshot(
             title = if (waiting) "等待 AirPlay" else state!!.title.ifEmpty { "未知歌曲" },
             artist = if (waiting) "Shairport Sync Android" else state!!.artist.ifEmpty { "未知艺术家" },
-            artwork = if (waiting) null else current.artwork(),
+            artwork = if (waiting) null else current.artwork()
+        )
+        controlsState.value = ControlsSnapshot(
             position = if (waiting) 0 else state!!.positionAt(
                 SystemClock.elapsedRealtime(),
                 online
@@ -223,10 +231,13 @@ class PlayerV2Activity : ComponentActivity(), SPSCompanionService.Observer {
     }
 }
 
-private data class PlayerSnapshot(
+private data class DisplaySnapshot(
     val title: String = "等待 AirPlay",
     val artist: String = "Shairport Sync Android",
-    val artwork: Bitmap? = null,
+    val artwork: Bitmap? = null
+)
+
+private data class ControlsSnapshot(
     val position: Long = 0,
     val duration: Long = 0,
     val positionValid: Boolean = false,
@@ -238,7 +249,11 @@ private data class PlayerSnapshot(
 )
 
 @Composable
-private fun PlayerScreen(state: PlayerSnapshot, command: (String) -> Unit) {
+private fun PlayerScreen(
+    state: DisplaySnapshot,
+    controlsState: State<ControlsSnapshot>,
+    command: (String) -> Unit
+) {
     var controls by rememberSaveable { mutableStateOf(false) }
     var lastTouch by rememberSaveable { mutableLongStateOf(0L) }
     val blurred by produceState<Bitmap?>(null, state.artwork) {
@@ -287,7 +302,7 @@ private fun PlayerScreen(state: PlayerSnapshot, command: (String) -> Unit) {
             .fillMaxSize()
             .background(Color.Black.copy(alpha = .18f)))
         // 子按钮会消费点击（禁用时也消费），背景只处理非按钮区域的显隐切换。
-        PlayerLayout(state, controls, clock) {
+        PlayerLayout(state, controlsState, controls, clock) {
             interaction()
             command(it)
         }
@@ -308,12 +323,20 @@ private fun PlayerScreen(state: PlayerSnapshot, command: (String) -> Unit) {
 @Composable
 private fun currentTimeText(): String {
     val context = androidx.compose.ui.platform.LocalContext.current
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    DisposableEffect(context) {
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    fun formatTime() = DateFormat.getTimeFormat(context).format(Date())
+    var text by remember(context, configuration) { mutableStateOf(formatTime()) }
+    DisposableEffect(context, configuration) {
         val receiver = object : BroadcastReceiver() {
-            /** 系统时间和时区变化后立即刷新时钟。 */
+            /** 在系统分钟、时间或时区变化后更新显示。 */
             override fun onReceive(context: Context?, intent: Intent?) {
-                now = System.currentTimeMillis()
+                text = formatTime()
+            }
+        }
+        val formatObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            /** 系统切换 12／24 小时制时更新显示。 */
+            override fun onChange(selfChange: Boolean) {
+                text = formatTime()
             }
         }
         context.registerReceiver(receiver, IntentFilter().apply {
@@ -321,20 +344,22 @@ private fun currentTimeText(): String {
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
         })
-        onDispose { context.unregisterReceiver(receiver) }
-    }
-    LaunchedEffect(Unit) {
-        while (true) {
-            now = System.currentTimeMillis()
-            delay(1_000)
+        context.contentResolver.registerContentObserver(
+            Settings.System.getUriFor(Settings.System.TIME_12_24), false, formatObserver
+        )
+        text = formatTime()
+        onDispose {
+            context.unregisterReceiver(receiver)
+            context.contentResolver.unregisterContentObserver(formatObserver)
         }
     }
-    return DateFormat.getTimeFormat(context).format(Date(now))
+    return text
 }
 
 @Composable
 private fun PlayerLayout(
-    state: PlayerSnapshot,
+    state: DisplaySnapshot,
+    controlsState: State<ControlsSnapshot>,
     controls: Boolean,
     clock: String,
     command: (String) -> Unit
@@ -399,6 +424,8 @@ private fun PlayerLayout(
             fadeIn(tween(250)),
             fadeOut(tween(250))
         ) {
+            // 仅在控件子树存在时订阅进度，隐藏过渡结束后展示态不读取该状态。
+            val playback = controlsState.value
             Box(Modifier.fillMaxSize()) {
                 Box(
                     Modifier
@@ -441,14 +468,14 @@ private fun PlayerLayout(
                         color = Color.White.copy(alpha = .6f)
                     )
                     Spacer(Modifier.height(18.dp))
-                    val fraction = if (state.positionValid && state.duration > 0)
-                        (state.position.toFloat() / state.duration).coerceIn(0f, 1f) else 0f
+                    val fraction = if (playback.positionValid && playback.duration > 0)
+                        (playback.position.toFloat() / playback.duration).coerceIn(0f, 1f) else 0f
                     Canvas(Modifier
                         .fillMaxWidth()
                         .height(5.dp)
                         .semantics {
                             contentDescription = "播放进度，只读"
-                            progressBarRangeInfo = if (state.positionValid && state.duration > 0)
+                            progressBarRangeInfo = if (playback.positionValid && playback.duration > 0)
                                 ProgressBarRangeInfo(
                                     fraction,
                                     0f..1f
@@ -471,14 +498,14 @@ private fun PlayerLayout(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Label(
-                            if (state.positionValid) formatTime(state.position) else "—:—",
+                            if (playback.positionValid) formatTime(playback.position) else "—:—",
                             13,
                             color = Color.White.copy(alpha = .6f)
                         )
                         Label(
-                            if (state.positionValid && state.duration > 0) "−${
+                            if (playback.positionValid && playback.duration > 0) "−${
                                 formatTime(
-                                    (state.duration - state.position).coerceAtLeast(
+                                    (playback.duration - playback.position).coerceAtLeast(
                                         0
                                     )
                                 )
@@ -492,15 +519,15 @@ private fun PlayerLayout(
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TransportButton("上一首", 0, state.previous) { command("previous") }
+                        TransportButton("上一首", 0, playback.previous) { command("previous") }
                         TransportButton(
-                            if (state.playing) "暂停" else "播放",
-                            if (state.playing) 2 else 1,
-                            state.transport
+                            if (playback.playing) "暂停" else "播放",
+                            if (playback.playing) 2 else 1,
+                            playback.transport
                         ) {
-                            command(if (state.playing) "pause" else "play")
+                            command(if (playback.playing) "pause" else "play")
                         }
-                        TransportButton("下一首", 3, state.next) { command("next") }
+                        TransportButton("下一首", 3, playback.next) { command("next") }
                     }
                     Box(
                         Modifier
@@ -508,7 +535,7 @@ private fun PlayerLayout(
                             .height(18.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Label(state.message, 11, color = Color.White.copy(alpha = .7f))
+                        Label(playback.message, 11, color = Color.White.copy(alpha = .7f))
                     }
                 }
             }
@@ -699,7 +726,10 @@ private fun gaussianBackdrop(art: Bitmap): Bitmap {
 )
 @Composable
 private fun DisplayPreview() {
-    PlayerLayout(PlayerSnapshot(title = "雨天", artist = "孙燕姿"), false, "9:03") {}
+    PlayerLayout(
+        DisplaySnapshot(title = "雨天", artist = "孙燕姿"),
+        remember { mutableStateOf(ControlsSnapshot()) }, false, "9:03"
+    ) {}
 }
 
 @Preview(
@@ -712,10 +742,14 @@ private fun DisplayPreview() {
 @Composable
 private fun ControlsPreview() {
     PlayerLayout(
-        PlayerSnapshot(
-            title = "FEVER DREAM", artist = "Alex Warren", playing = true,
-            position = 96_000, duration = 153_000, positionValid = true,
-            previous = true, transport = true, next = true, message = "iPhone"
-        ), true, "9:03"
+        DisplaySnapshot(title = "FEVER DREAM", artist = "Alex Warren"),
+        remember {
+            mutableStateOf(
+                ControlsSnapshot(
+                    playing = true, position = 96_000, duration = 153_000, positionValid = true,
+                    previous = true, transport = true, next = true, message = "iPhone"
+                )
+            )
+        }, true, "9:03"
     ) {}
 }
