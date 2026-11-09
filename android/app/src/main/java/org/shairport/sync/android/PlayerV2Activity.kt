@@ -206,7 +206,7 @@ class PlayerV2Activity : ComponentActivity(), SPSCompanionService.Observer {
             (state.connection == 0 || (state.connection < 0 && state.state == "stopped"))
         screen = DisplaySnapshot(
             title = if (waiting) "等待 AirPlay" else state!!.title.ifEmpty { "未知歌曲" },
-            artist = if (waiting) "Shairport Sync Android" else state!!.artist.ifEmpty { "未知艺术家" },
+            artist = if (waiting) "Shairport Sync Android" else state!!.artist.takeUnless { it.isBlank() },
             artwork = if (waiting) null else current.artwork()
         )
         controlsState.value = ControlsSnapshot(
@@ -233,7 +233,7 @@ class PlayerV2Activity : ComponentActivity(), SPSCompanionService.Observer {
 
 private data class DisplaySnapshot(
     val title: String = "等待 AirPlay",
-    val artist: String = "Shairport Sync Android",
+    val artist: String? = "Shairport Sync Android",
     val artwork: Bitmap? = null
 )
 
@@ -315,7 +315,8 @@ private fun PlayerScreen(
                     onClickLabel = "显示播放控件", role = Role.Button, onClick = toggleControls
                 )
                 .semantics {
-                    contentDescription = "$clock，${state.title} · ${state.artist}，显示播放控件"
+                    val artistSuffix = state.artist?.let { " · $it" }.orEmpty()
+                    contentDescription = "$clock，${state.title}$artistSuffix，显示播放控件"
                 })
     }
 }
@@ -365,15 +366,15 @@ private fun PlayerLayout(
     command: (String) -> Unit
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val coverSize by animateDpAsState(
-            minOf(
-                (maxWidth - 48.dp).coerceAtLeast(48.dp),
-                (maxHeight - 48.dp - if (controls) 24.dp else 80.dp).coerceAtLeast(48.dp)
-            ),
-            tween(250), label = "coverSize"
+        val availableCoverHeight by animateDpAsState(
+            (maxHeight - 48.dp - if (controls) 24.dp else 80.dp).coerceAtLeast(48.dp),
+            tween(250), label = "availableCoverHeight"
         )
+        val availableCoverWidth = (maxWidth - 48.dp).coerceAtLeast(48.dp).coerceAtMost(maxWidth)
+        val artworkRatio = state.artwork?.let { it.width.toFloat() / it.height } ?: 1f
+        val coverHeight = minOf(availableCoverHeight, maxHeight, availableCoverWidth / artworkRatio)
         Artwork(state.artwork, Modifier
-            .size(coverSize)
+            .size(width = coverHeight * artworkRatio, height = coverHeight)
             .align(Alignment.Center))
         AnimatedVisibility(
             !controls,
@@ -396,10 +397,11 @@ private fun PlayerLayout(
             val line = remember(state.title, state.artist) {
                 buildAnnotatedString {
                     withStyle(SpanStyle(color = Color.White)) { append(systemHanText(state.title)) }
-                    withStyle(SpanStyle(color = Color.White.copy(alpha = .6f))) {
-                        append(" · "); append(
-                        systemHanText(state.artist)
-                    )
+                    state.artist?.let { artist ->
+                        withStyle(SpanStyle(color = Color.White.copy(alpha = .6f))) {
+                            append(" · ")
+                            append(systemHanText(artist))
+                        }
                     }
                 }
             }
@@ -457,16 +459,18 @@ private fun PlayerLayout(
                             .basicMarquee(iterations = Int.MAX_VALUE, velocity = 80.dp, repeatDelayMillis = 5500),
                         FontWeight.Bold
                     )
-                    Label(
-                        state.artist,
-                        19,
-                        Modifier
-                            .padding(top = 2.dp)
-                            .fillMaxWidth()
-                            .clipToBounds()
-                            .basicMarquee(iterations = Int.MAX_VALUE, repeatDelayMillis = 5500),
-                        color = Color.White.copy(alpha = .6f)
-                    )
+                    state.artist?.let { artist ->
+                        Label(
+                            artist,
+                            19,
+                            Modifier
+                                .padding(top = 2.dp)
+                                .fillMaxWidth()
+                                .clipToBounds()
+                                .basicMarquee(iterations = Int.MAX_VALUE, repeatDelayMillis = 5500),
+                            color = Color.White.copy(alpha = .6f)
+                        )
+                    }
                     Spacer(Modifier.height(18.dp))
                     val fraction = if (playback.positionValid && playback.duration > 0)
                         (playback.position.toFloat() / playback.duration).coerceIn(0f, 1f) else 0f
@@ -555,7 +559,7 @@ private fun Artwork(bitmap: Bitmap?, modifier: Modifier) {
             bitmap.asImageBitmap(),
             "专辑封面",
             Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop
+            contentScale = ContentScale.Fit
         )
         else Canvas(Modifier
             .fillMaxSize(.40f)
