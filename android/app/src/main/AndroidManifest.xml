@@ -13,7 +13,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".ManagerActivity" android:exported="false" />
+        <activity android:name=".SettingsV2Activity" android:exported="false" />
         <service android:name=".SPSCompanionService" android:exported="false" />
         <receiver android:name=".ProvisioningReceiver" android:exported="false" />
         <receiver android:name=".BootReceiver" android:exported="false">

@@ -222,7 +222,7 @@ class SPSCompanionService : Service(), CompanionConnection.Listener {
             if (!terminal && next.cover == 0L) artwork = null
             val launch = lifecycle.update(next.session, next.state, SystemClock.elapsedRealtime())
             if (changed || launch || SystemClock.elapsedRealtime() - lastSaved >= 5000) save()
-            if (launch && observers.isEmpty()) {
+            if (launch && observers.isEmpty() && !SettingsV2Activity.visible) {
                 val intent = Intent(this, PlayerV2Activity::class.java).putExtra("automatic", true)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 startActivity(intent)
