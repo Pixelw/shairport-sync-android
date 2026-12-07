@@ -396,7 +396,7 @@ class SettingsV2Activity : ComponentActivity() {
                             containerColor = Color(0xffa9383d), contentColor = Color.White
                         ) else ButtonDefaults.filledTonalButtonColors(), onClick = {
                             val label = if (pending) "应用配置" else "重启服务"
-                            confirm(label, "服务将重启，当前 AirPlay 投放可能中断。", label) { operate(label, "restart") }
+                            operate(label, "restart")
                         }) {
                             Icon(
                                 painterResource(R.drawable.rounded_replay_24),
