@@ -18,6 +18,7 @@ import android.provider.Settings
 import android.text.format.DateFormat
 import android.view.View
 import android.view.WindowManager
+import androidx.annotation.DrawableRes
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
@@ -45,8 +46,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -64,17 +67,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -88,6 +90,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.scale
@@ -155,10 +158,25 @@ class PlayerV2Activity : ComponentActivity(), SPSCompanionService.Observer {
         setContent {
             Box(Modifier.fillMaxSize()) {
                 PlayerScreen(screen, controlsState) { service?.command(it) }
-                BasicText("设置", Modifier.align(Alignment.TopEnd).padding(16.dp)
-                    .background(Color.Black.copy(alpha = .5f), RoundedCornerShape(12.dp))
-                    .clickable { startActivity(Intent(this@PlayerV2Activity, SettingsV2Activity::class.java)) }
-                    .padding(horizontal = 20.dp, vertical = 14.dp), style = TextStyle(color = Color.White, fontSize = 17.sp))
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(16.dp)
+                        .size(50.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = .5f))
+                        .clickable(role = Role.Button) {
+                            startActivity(Intent(this@PlayerV2Activity, SettingsV2Activity::class.java))
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painterResource(R.drawable.rounded_settings_24),
+                        contentDescription = "设置",
+                        modifier = Modifier.size(26.dp),
+                        tint = Color.White
+                    )
+                }
             }
         }
         if (!automatic && !getSharedPreferences("manager", 0).getBoolean("seen", false)) {
@@ -537,15 +555,20 @@ private fun PlayerLayout(
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TransportButton("上一首", 0, playback.previous) { command("previous") }
+                        TransportButton("上一首", R.drawable.round_fast_rewind_24, 52.dp, playback.previous) {
+                            command("previous")
+                        }
                         TransportButton(
                             if (playback.playing) "暂停" else "播放",
-                            if (playback.playing) 2 else 1,
+                            if (playback.playing) R.drawable.round_pause_24 else R.drawable.round_play_arrow_24,
+                            56.dp,
                             playback.transport
                         ) {
                             command(if (playback.playing) "pause" else "play")
                         }
-                        TransportButton("下一首", 3, playback.next) { command("next") }
+                        TransportButton("下一首", R.drawable.round_fast_forward_24, 52.dp, playback.next) {
+                            command("next")
+                        }
                     }
                     Box(
                         Modifier
@@ -575,29 +598,12 @@ private fun Artwork(bitmap: Bitmap?, modifier: Modifier) {
             Modifier.fillMaxSize(),
             contentScale = ContentScale.Fit
         )
-        else Canvas(Modifier
-            .fillMaxSize(.40f)
-            .semantics { contentDescription = "暂无专辑封面" }) {
-            val stroke = size.minDimension * .09f
-            val x = size.width * .66f
-            drawLine(
-                Color.White.copy(alpha = .65f),
-                Offset(x, size.height * .17f),
-                Offset(x, size.height * .74f),
-                stroke
-            )
-            drawLine(
-                Color.White.copy(alpha = .65f),
-                Offset(x - stroke / 2, size.height * .17f),
-                Offset(size.width * .90f, size.height * .10f),
-                stroke * 1.5f
-            )
-            drawOval(
-                Color.White.copy(alpha = .65f),
-                Offset(size.width * .28f, size.height * .63f),
-                Size(size.width * .43f, size.height * .28f)
-            )
-        }
+        else Icon(
+            painterResource(R.drawable.rounded_music_note_24),
+            contentDescription = "暂无专辑封面",
+            modifier = Modifier.fillMaxSize(.48f),
+            tint = Color.White.copy(alpha = .65f)
+        )
     }
 }
 
@@ -632,50 +638,27 @@ private fun Label(
 }
 
 @Composable
-private fun TransportButton(description: String, kind: Int, enabled: Boolean, action: () -> Unit) {
+private fun TransportButton(
+    description: String,
+    @DrawableRes icon: Int,
+    iconSize: Dp,
+    enabled: Boolean,
+    action: () -> Unit
+) {
     Box(
         Modifier
             .size(width = 88.dp, height = 64.dp)
             .clip(RoundedCornerShape(16.dp))
             .clickable(enabled = enabled, role = Role.Button, onClick = action)
-            .semantics { contentDescription = description }, contentAlignment = Alignment.Center
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center
     ) {
-        Canvas(Modifier.size(if (kind == 1 || kind == 2) 44.dp else 40.dp)) {
-            val color = Color.White.copy(alpha = if (enabled) 1f else .3f)
-            fun triangle(a: Float, b: Float, c: Float) {
-                drawPath(Path().apply {
-                    moveTo(size.width * a, size.height * .18f)
-                    lineTo(size.width * b, size.height * .5f)
-                    lineTo(size.width * c, size.height * .82f)
-                    close()
-                }, color)
-            }
-            when (kind) {
-                2 -> {
-                    drawRoundRect(
-                        color,
-                        Offset(size.width * .23f, size.height * .12f),
-                        Size(size.width * .19f, size.height * .76f),
-                        CornerRadius(3.dp.toPx())
-                    )
-                    drawRoundRect(
-                        color,
-                        Offset(size.width * .58f, size.height * .12f),
-                        Size(size.width * .19f, size.height * .76f),
-                        CornerRadius(3.dp.toPx())
-                    )
-                }
-
-                1 -> triangle(.24f, .84f, .24f)
-                0 -> {
-                    triangle(.49f, .05f, .49f); triangle(.95f, .51f, .95f)
-                }
-
-                else -> {
-                    triangle(.05f, .49f, .05f); triangle(.51f, .95f, .51f)
-                }
-            }
-        }
+        Icon(
+            painterResource(icon),
+            contentDescription = null,
+            modifier = Modifier.size(iconSize),
+            tint = Color.White.copy(alpha = if (enabled) 1f else .3f)
+        )
     }
 }
 

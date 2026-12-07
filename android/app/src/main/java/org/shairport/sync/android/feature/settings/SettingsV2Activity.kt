@@ -5,9 +5,11 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
+import android.view.Window
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -17,12 +19,18 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.delay
+import org.shairport.sync.android.R
 import org.shairport.sync.android.core.NativeManager
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -35,9 +43,10 @@ class SettingsV2Activity : ComponentActivity() {
     private var message by mutableStateOf("")
     private var prompt by mutableStateOf<Prompt?>(null)
 
-    /** 初始化管理接口和设置主题。 */
+    /** 启用沉浸式全屏并初始化管理接口和设置主题。 */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.enterImmersiveMode()
         manager = NativeManager(applicationContext)
         getSharedPreferences("manager", 0).edit().putBoolean("seen", true).apply()
         setContent {
@@ -46,6 +55,12 @@ class SettingsV2Activity : ComponentActivity() {
                 background = Color(0xff131b21), surface = Color(0xff202d35)
             )) { Settings() }
         }
+    }
+
+    /** 弹窗关闭后，窗口重新获得焦点时恢复沉浸式全屏。 */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) window.enterImmersiveMode()
     }
 
     /** 设置可见期间阻止播放器自动覆盖正在编辑的页面。 */
@@ -158,7 +173,13 @@ class SettingsV2Activity : ComponentActivity() {
         Surface(color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
                 Row(Modifier.height(54.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { back() }, enabled = !busy) { Text("‹ 返回") }
+                    IconButton(
+                        onClick = { back() },
+                        enabled = !busy,
+                        colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.primary)
+                    ) {
+                        Icon(painterResource(R.drawable.rounded_arrow_back_24), contentDescription = "返回")
+                    }
                     Text(when (page) {
                         "config" -> "完整配置"
                         "logs" -> "服务日志"
@@ -233,8 +254,8 @@ class SettingsV2Activity : ComponentActivity() {
             }
         }
 
-        if (nameEditor) AlertDialog(
-            onDismissRequest = { nameEditor = false }, title = { Text("修改 AirPlay 名称") },
+        if (nameEditor) ImmersiveAlertDialog(
+            onDismissRequest = { nameEditor = false }, title = "修改 AirPlay 名称",
             text = {
                 OutlinedTextField(name, { name = it; nameError = null },
                     label = { Text("留空使用配置中的名称") }, singleLine = true,
@@ -254,8 +275,8 @@ class SettingsV2Activity : ComponentActivity() {
                 }
             }) { Text("保存") } }
         )
-        if (latencyEditor) AlertDialog(
-            onDismissRequest = { latencyEditor = false }, title = { Text("延迟校正") },
+        if (latencyEditor) ImmersiveAlertDialog(
+            onDismissRequest = { latencyEditor = false }, title = "延迟校正",
             text = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Slider(offset.toFloat(), { offset = it.roundToInt() }, Modifier.weight(1f), valueRange = -200f..200f)
@@ -271,7 +292,7 @@ class SettingsV2Activity : ComponentActivity() {
             }) { Text("保存") } }
         )
         prompt?.let { current ->
-            AlertDialog(onDismissRequest = { prompt = null }, title = { Text(current.title) },
+            ImmersiveAlertDialog(onDismissRequest = { prompt = null }, title = current.title,
                 text = { Text(current.body) },
                 dismissButton = current.action?.let { { TextButton(onClick = { prompt = null }) { Text("取消") } } },
                 confirmButton = {
@@ -298,14 +319,26 @@ class SettingsV2Activity : ComponentActivity() {
             else -> "已停止"
         }
         Card(Modifier.fillMaxWidth()) {
-            FlowRow(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FilledTonalIconButton(onClick = { refresh() }, enabled = !busy) { Text("⚙") }
-                    Column {
-                        Text("后台服务", style = MaterialTheme.typography.titleMedium)
-                        Text(if (version.isNullOrEmpty() || absent) state else "$state · $version")
-                    }
+            Row(
+                Modifier.fillMaxWidth().padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilledTonalIconButton(onClick = { refresh() }, enabled = !busy) {
+                    Icon(
+                        painterResource(R.drawable.rounded_settings_24),
+                        contentDescription = "刷新服务状态",
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Column(Modifier.weight(1f)) {
+                    Text("后台服务", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        if (version.isNullOrEmpty() || absent) state else "$state · $version",
+                        modifier = Modifier.clipToBounds().basicMarquee(iterations = Int.MAX_VALUE),
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (absent || outdated) {
@@ -317,13 +350,29 @@ class SettingsV2Activity : ComponentActivity() {
                     } else if (!version.isNullOrEmpty()) {
                         FilledTonalIconButton(enabled = !busy, onClick = {
                             if (active) operate("停止服务", "stop") else operate("启动服务", "start")
-                        }) { Text(if (active) "Ⅱ" else "▶", Modifier.semantics { contentDescription = if (active) "停止服务" else "启动服务" }) }
+                        }) {
+                            Icon(
+                                painterResource(if (active) R.drawable.rounded_stop_24 else R.drawable.round_play_arrow_24),
+                                contentDescription = if (active) "停止服务" else "启动服务",
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
                         Button(enabled = !busy, colors = if (pending) ButtonDefaults.buttonColors(
                             containerColor = Color(0xffa9383d), contentColor = Color.White
                         ) else ButtonDefaults.filledTonalButtonColors(), onClick = {
                             val label = if (pending) "应用配置" else "重启服务"
                             confirm(label, "服务将重启，当前 AirPlay 投放可能中断。", label) { operate(label, "restart") }
-                        }) { Text(if (pending) "↻ 应用配置" else "↻", Modifier.semantics { contentDescription = if (pending) "应用配置" else "重启服务" }) }
+                        }) {
+                            Icon(
+                                painterResource(R.drawable.rounded_replay_24),
+                                contentDescription = if (pending) null else "重启服务",
+                                modifier = Modifier.size(20.dp)
+                            )
+                            if (pending) {
+                                Spacer(Modifier.width(6.dp))
+                                Text("应用配置")
+                            }
+                        }
                     }
                 }
             }
@@ -338,7 +387,13 @@ class SettingsV2Activity : ComponentActivity() {
                 Text(title, color = if (destructive && enabled && !busy) MaterialTheme.colorScheme.error
                     else MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled && !busy) 1f else .45f))
             }, supportingContent = value?.takeIf { it.isNotEmpty() }?.let { { Text(it) } },
-                trailingContent = trailing ?: { Text("›") })
+                trailingContent = trailing ?: {
+                    Icon(
+                        painterResource(R.drawable.rounded_chevron_right_24),
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp)
+                    )
+                })
         }
         if (action == null) content() else Surface(onClick = action, enabled = enabled && !busy, content = content)
     }
@@ -415,6 +470,35 @@ private fun signed(value: Int) = when {
     value > 0 -> "+$value ms"
     value < 0 -> "−${-value.toLong()} ms"
     else -> "0 ms"
+}
+
+private fun Window.enterImmersiveMode() {
+    WindowCompat.getInsetsController(this, decorView).apply {
+        systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        hide(WindowInsetsCompat.Type.systemBars())
+    }
+}
+
+@Composable
+private fun ImmersiveAlertDialog(
+    onDismissRequest: () -> Unit,
+    title: String,
+    text: @Composable () -> Unit,
+    dismissButton: (@Composable () -> Unit)?,
+    confirmButton: @Composable () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismissRequest,
+        title = {
+            // Compose 弹窗有独立窗口，需要分别隐藏系统栏。
+            val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+            LaunchedEffect(dialogWindow) { dialogWindow?.enterImmersiveMode() }
+            Text(title)
+        },
+        text = text,
+        dismissButton = dismissButton,
+        confirmButton = confirmButton
+    )
 }
 
 /** 在配置中定位 general 下的延迟项，保留其它文本与注释。 */
