@@ -222,6 +222,8 @@ class PlayerV2Activity : ComponentActivity(), SPSCompanionService.Observer {
         val state = current.playback()
         val expired = current.expired()
         if (expired && (automatic || sessionObserved)) {
+            // 立即取消订阅，避免系统尚未回调 onStop 时挡住续播弹窗。
+            current.unobserve(this)
             finish()
             return
         }

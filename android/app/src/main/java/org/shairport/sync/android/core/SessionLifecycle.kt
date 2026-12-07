@@ -7,7 +7,7 @@ internal class SessionLifecycle {
     var session = ""
     /** 用户主动关闭的会话标记。 */
     var dismissed = ""
-    /** 已自动打开播放器的会话标记。 */
+    /** 本轮播放已自动打开播放器的会话标记。 */
     var opened = ""
     /** 退出截止时刻，零表示未计时。 */
     var deadline = 0L
@@ -39,11 +39,12 @@ internal class SessionLifecycle {
         if (session.isNotEmpty() && deadline == 0L && !expired) deadline = now + EXIT_DELAY_MS
     }
 
-    /** 根据单调时钟完成会话超时，不重复创建计时。 */
+    /** 完成退出超时，允许同一会话恢复播放后重新打开界面。 */
     fun tick(now: Long) {
         if (deadline != 0L && now >= deadline) {
             deadline = 0
             expired = true
+            opened = ""
         }
     }
 
