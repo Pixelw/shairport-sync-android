@@ -35,6 +35,9 @@ import org.shairport.sync.android.core.NativeManager
 import java.util.Locale
 import kotlin.math.roundToInt
 
+private const val MIN_OFFSET_MS = -200
+private const val MAX_OFFSET_MS = 200
+
 /** 显示接收端设置，并通过原生管理接口执行操作。 */
 class SettingsV2Activity : ComponentActivity() {
     private lateinit var manager: NativeManager
@@ -125,8 +128,8 @@ class SettingsV2Activity : ComponentActivity() {
         var nameEditor by rememberSaveable { mutableStateOf(false) }
         var name by rememberSaveable { mutableStateOf("") }
         var nameError by rememberSaveable { mutableStateOf<String?>(null) }
-        var latencyEditor by rememberSaveable { mutableStateOf(false) }
         var offset by rememberSaveable { mutableIntStateOf(0) }
+        var initialOffset by rememberSaveable { mutableIntStateOf(0) }
         var latencyText by rememberSaveable { mutableStateOf("") }
         var latencyRevision by rememberSaveable { mutableStateOf("") }
         var displayedOffset by remember(status["config"]) { mutableStateOf<Int?>(null) }
@@ -172,7 +175,7 @@ class SettingsV2Activity : ComponentActivity() {
         BackHandler { back() }
         Surface(color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-                Row(Modifier.height(54.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().height(54.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
                         onClick = { back() },
                         enabled = !busy,
@@ -182,9 +185,18 @@ class SettingsV2Activity : ComponentActivity() {
                     }
                     Text(when (page) {
                         "config" -> "完整配置"
+                        "latency" -> "延迟校正"
                         "logs" -> "服务日志"
                         else -> "设置"
                     }, style = MaterialTheme.typography.titleLarge)
+                    if (page == "latency") {
+                        Spacer(Modifier.weight(1f))
+                        TextButton(enabled = !busy && offset != initialOffset, onClick = {
+                            runCatching { ConfigOffset(latencyText).update(offset) }
+                                .onSuccess { config -> saveConfig(config, latencyRevision) { page = "home" } }
+                                .onFailure { message = it.message.orEmpty() }
+                        }) { Text("保存") }
+                    }
                 }
                 if (busy && message.isNotEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (message.isNotEmpty()) Text(message, Modifier.padding(vertical = 6.dp))
@@ -208,6 +220,7 @@ class SettingsV2Activity : ComponentActivity() {
                             }) { Text("恢复默认文本") }
                         }
                     }
+                    "latency" -> LatencyControls(offset, !busy) { offset = it }
                     "logs" -> Logs()
                     else -> Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         ServiceCard()
@@ -232,8 +245,10 @@ class SettingsV2Activity : ComponentActivity() {
                                         work("读取延迟校正", { manager.operation("read-config") }) {
                                             latencyRevision = it.substringBefore('\n')
                                             latencyText = it.substringAfter('\n')
-                                            offset = ConfigOffset(latencyText).milliseconds.coerceIn(-200, 200)
-                                            latencyEditor = true
+                                            initialOffset = ConfigOffset(latencyText).milliseconds
+                                                .coerceIn(MIN_OFFSET_MS, MAX_OFFSET_MS)
+                                            offset = initialOffset
+                                            page = "latency"
                                         }
                                     })
                                 }
@@ -275,22 +290,6 @@ class SettingsV2Activity : ComponentActivity() {
                 }
             }) { Text("保存") } }
         )
-        if (latencyEditor) ImmersiveAlertDialog(
-            onDismissRequest = { latencyEditor = false }, title = "延迟校正",
-            text = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Slider(offset.toFloat(), { offset = it.roundToInt() }, Modifier.weight(1f), valueRange = -200f..200f)
-                    Text(signed(offset), Modifier.width(72.dp))
-                }
-            },
-            dismissButton = { TextButton(onClick = { latencyEditor = false }) { Text("取消") } },
-            confirmButton = { TextButton(onClick = {
-                latencyEditor = false
-                val config = runCatching { ConfigOffset(latencyText).update(offset) }
-                config.onSuccess { if (it != latencyText) saveConfig(it, latencyRevision) {} }
-                    .onFailure { message = it.message.orEmpty() }
-            }) { Text("保存") } }
-        )
         prompt?.let { current ->
             ImmersiveAlertDialog(onDismissRequest = { prompt = null }, title = current.title,
                 text = { Text(current.body) },
@@ -298,6 +297,42 @@ class SettingsV2Activity : ComponentActivity() {
                 confirmButton = {
                     TextButton(onClick = { prompt = null; current.action?.invoke() }) { Text(current.label) }
                 })
+        }
+    }
+
+    @Composable
+    private fun LatencyControls(offset: Int, enabled: Boolean, onOffsetChange: (Int) -> Unit) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                FilledTonalIconButton(
+                    onClick = { onOffsetChange(offset - 1) },
+                    enabled = enabled && offset > MIN_OFFSET_MS
+                ) {
+                    Icon(painterResource(R.drawable.rounded_remove_24), contentDescription = "减少 1 毫秒")
+                }
+                Slider(
+                    value = offset.toFloat(),
+                    onValueChange = { onOffsetChange(it.roundToInt()) },
+                    modifier = Modifier.weight(1f),
+                    enabled = enabled,
+                    valueRange = MIN_OFFSET_MS.toFloat()..MAX_OFFSET_MS.toFloat()
+                )
+                FilledTonalIconButton(
+                    onClick = { onOffsetChange(offset + 1) },
+                    enabled = enabled && offset < MAX_OFFSET_MS
+                ) {
+                    Icon(painterResource(R.drawable.rounded_add_24), contentDescription = "增加 1 毫秒")
+                }
+            }
+            Text(signed(offset), style = MaterialTheme.typography.headlineMedium)
         }
     }
 
