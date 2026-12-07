@@ -1,0 +1,19 @@
+{
+  "fingerprint": "XiaoAiTongXue/mi_lx04/mi_lx04:8.1.0/O11019/1658088462:userdebug/test-keys",
+  "policy_version": 30,
+  "mapping_version": "27.0",
+  "sha256": {
+    "/system/etc/selinux/plat_sepolicy.cil": "c38b5971a0378eef21cb6c28419827995e1243932c49901079b489ab7c059d89",
+    "/system/etc/selinux/plat_file_contexts": "662e7d8da3fe76d8da91bf68f5593830e07cad5b76eb06a5474d047efa45d06a",
+    "/system/etc/selinux/plat_and_mapping_sepolicy.cil.sha256": "f80dde377599060d482e70e13293a19ba9d975d0d156336fc51fa57fc8b19577",
+    "/vendor/etc/selinux/nonplat_sepolicy.cil": "0ac6fdad1a87b48c953c190bc65c4117c5c974b6bb37e646bb8eaf45e3cab324",
+    "/vendor/etc/selinux/nonplat_file_contexts": "96bcdecd0e6c6cbb1f6a5eba309ead3c709872236b0dfd0d5d5cdd7c88dbca10",
+    "/vendor/etc/selinux/precompiled_sepolicy": "80b15ca2d13b2801d46f87e76e0532b80ee41497aac32eabc1334a3b0db4f53b",
+    "/vendor/etc/selinux/precompiled_sepolicy.plat_and_mapping.sha256": "f80dde377599060d482e70e13293a19ba9d975d0d156336fc51fa57fc8b19577",
+    "/vendor/etc/selinux/plat_sepolicy_vers.txt": "7b01c549928398a045692f24bcac7803b348524cdd76f21265b02984b2ba556a",
+    "/system/etc/selinux/mapping/26.0.cil": "53194b5a78ebaa66be08aaaa315bf90f9bbde17bed1adfea3bd70a6f31a8bb18",
+    "/system/etc/selinux/mapping/27.0.cil": "c06fe481a031dc44d23e4c18c86e397099b2836a597c83aac148edb30fb7ab75",
+    "/system/etc/selinux/plat_property_contexts": "32ff37cedac3bb48396bd0ed6382f926d81ee67f3e5521ebf52112d9ddc95819",
+    "/vendor/etc/selinux/nonplat_property_contexts": "421579d59738133c8ee4f659552c6a7df7441985855bcdd0ab707b45e90cbffb"
+  }
+}

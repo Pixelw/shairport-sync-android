@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MIT
+# 仅与指纹锁定的专用域策略成套安装；init 根据入口标签转换，保持 Enforcing。
+service sps_manager /system/bin/sps-managerd
+    class late_start
+    user root
+    group root inet
+    disabled
+
+on post-fs-data
+    mkdir /dev/shairport-sync-android-ipc 0700 root root
+    restorecon /dev/shairport-sync-android-ipc
+
+# 首次策略重启后，安装器完成标签核验才设置 ready；后续开机自动恢复。
+on property:sys.boot_completed=1 && property:persist.sps_android.ready=1
+    start sps_manager
+
+# 只允许固定的启动动作，不把 ctl.mdnsd 的启停能力授予管理域。
+on property:sys.sps_android.mdns_start=*
+    start mdnsd

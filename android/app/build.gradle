@@ -11,8 +11,8 @@ android {
         applicationId 'org.shairport.sync.android'
         minSdk 27
         targetSdk 27
-        versionCode 1
-        versionName '0.1.0'
+        versionCode 7
+        versionName '0.3.0'
     }
     buildFeatures { compose true }
     buildTypes {
@@ -47,3 +47,13 @@ dependencies {
     implementation 'androidx.compose.ui:ui-tooling-preview'
     debugImplementation 'androidx.compose.ui:ui-tooling'
 }
+
+// 从审计通过的原生产物生成安装资源，构建失败时明确报告缺失项。
+android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/installerAssets'))
+tasks.register('packageInstaller', Exec) {
+    workingDir rootProject.projectDir.parentFile
+    commandLine 'python3', 'android/scripts/package_installer.py'
+    inputs.files(fileTree('../installer'), fileTree('../outputs/armv7-api27'))
+    outputs.dir(layout.buildDirectory.dir('generated/installerAssets'))
+}
+tasks.named('preBuild').configure { dependsOn('packageInstaller') }

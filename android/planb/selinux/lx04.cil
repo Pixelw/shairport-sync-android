@@ -1,0 +1,147 @@
+; SPDX-License-Identifier: MIT
+; 仅用于指纹锁定的 LX04/API27；UID 仍为 root，不加入 permissive 或 App 属性。
+(type sps_manager)
+(typeattributeset domain (sps_manager))
+(typeattributeset coredomain (sps_manager))
+(roletype r sps_manager)
+(type sps_manager_exec)
+(type sps_receiver_exec)
+(typeattributeset file_type (sps_manager_exec sps_receiver_exec))
+(typeattributeset exec_type (sps_manager_exec sps_receiver_exec))
+; 原系统执行类型继续受原断言保护；只有两个自有类型允许明确的 su 安装流程更新。
+(typeattribute sps_manager_existing_exec_type)
+(typeattributeset sps_manager_existing_exec_type (and (exec_type) (not (sps_manager_exec sps_receiver_exec))))
+(typeattribute sps_manager_noninstaller_domain)
+(typeattributeset sps_manager_noninstaller_domain (and (domain) (not (su recovery))))
+(typeattribute sps_manager_owned_exec_type)
+(typeattributeset sps_manager_owned_exec_type (sps_manager_exec sps_receiver_exec))
+(neverallow sps_manager_noninstaller_domain sps_manager_owned_exec_type (file (write create setattr relabelfrom relabelto append unlink link rename)))
+(type sps_manager_data_file)
+(type sps_manager_auth_file)
+(typeattributeset file_type (sps_manager_data_file sps_manager_auth_file))
+(typeattributeset data_file_type (sps_manager_data_file sps_manager_auth_file))
+(typeattributeset core_data_file_type (sps_manager_data_file sps_manager_auth_file))
+(type sps_manager_runtime_file)
+(typeattributeset file_type (sps_manager_runtime_file))
+(type sps_manager_start_mdns_prop)
+(type sps_manager_install_prop)
+(typeattributeset property_type (sps_manager_start_mdns_prop sps_manager_install_prop))
+; 请求属性不加入 Android 8.1 固定枚举的 core_property_type。
+
+; init 通过固定入口转换；接收器、检查器保持同域，不允许 App 转换。
+(typetransition init sps_manager_exec process sps_manager)
+(allow init sps_manager (process (transition siginh rlimitinh)))
+(allow init sps_manager_exec (file (read getattr map execute open)))
+(allow sps_manager sps_manager_exec (file (read getattr map execute entrypoint open)))
+(allow sps_manager sps_receiver_exec (file (read getattr map execute execute_no_trans open)))
+(allow sps_manager init (process (sigchld)))
+(allow sps_manager self (process (fork sigchld sigkill signull signal getsched setsched getpgid setpgid setrlimit)))
+(allow sps_manager self (fifo_file (read write getattr ioctl)))
+(allow sps_manager self (fd (use)))
+
+; 管理目录只由安装器创建；域只遍历 /data/adb，不修改其公共父目录。
+(allow sps_manager adb_data_file (dir (search getattr)))
+(allow sps_manager sps_manager_data_file (dir (read write create getattr setattr search open add_name remove_name rmdir rename)))
+(allow sps_manager sps_manager_data_file (file (read write create getattr setattr open append rename unlink lock map)))
+(allow sps_manager sps_manager_data_file (lnk_file (read getattr)))
+(allow sps_manager sps_manager_auth_file (dir (read getattr search open)))
+(allow sps_manager sps_manager_auth_file (file (read getattr open)))
+; auth 目录中新 inode 默认仍为 auth 类型，安装器的 *.next 不能变回普通数据。
+(typetransition su sps_manager_auth_file file sps_manager_auth_file)
+(typetransition sps_manager sps_manager_data_file file sps_manager_data_file)
+(typetransition sps_manager sps_manager_data_file dir sps_manager_data_file)
+
+; 安装和恢复流程仅由已识别的 root ADB/su 执行，保留 0700/0600 DAC。
+(allow su sps_manager_data_file (dir (read write create getattr setattr search open add_name remove_name rmdir rename relabelfrom relabelto)))
+(allow su sps_manager_data_file (file (read write create getattr setattr open append rename unlink lock map relabelfrom relabelto)))
+(allow su sps_manager_data_file (lnk_file (read write create getattr setattr unlink rename relabelfrom relabelto)))
+(allow su sps_manager_auth_file (dir (read write create getattr setattr search open add_name remove_name rmdir relabelfrom relabelto)))
+(allow su sps_manager_auth_file (file (read write create getattr setattr open rename unlink relabelfrom relabelto)))
+(allow su sps_manager_exec (file (read write create getattr setattr open rename unlink map execute execute_no_trans relabelfrom relabelto)))
+(allow su sps_receiver_exec (file (read write create getattr setattr open rename unlink map execute execute_no_trans relabelfrom relabelto)))
+(allow su sps_manager_install_prop (property_service (set)))
+
+; init 每次开机创建精确命名的 tmpfs 目录，NQPTP 才能创建共享时钟及锁。
+(typetransition init device dir "shairport-sync-android-ipc" sps_manager_runtime_file)
+(allow init sps_manager_runtime_file (dir (create read write getattr setattr search open add_name remove_name relabelfrom relabelto)))
+(allow sps_manager sps_manager_runtime_file (dir (read write getattr search open add_name remove_name)))
+(allow sps_manager sps_manager_runtime_file (file (read write create getattr setattr open lock map unlink)))
+(typetransition sps_manager sps_manager_runtime_file file sps_manager_runtime_file)
+(allow su sps_manager_runtime_file (dir (read write getattr setattr search open add_name remove_name rmdir relabelfrom relabelto)))
+(allow su sps_manager_runtime_file (file (read write getattr setattr open unlink relabelfrom relabelto)))
+
+; TCP 管理/RTSP 与 UDP PTP/音频需要动态端口；程序负责回环管理监听。
+(allow sps_manager self (tcp_socket (create read write getattr bind connect listen accept getopt setopt shutdown ioctl)))
+(allow sps_manager self (udp_socket (create read write getattr bind connect getopt setopt shutdown ioctl)))
+(allow sps_manager port (tcp_socket (name_bind name_connect)))
+(allow sps_manager port (udp_socket (name_bind)))
+(allow sps_manager node (tcp_socket (node_bind)))
+(allow sps_manager node (udp_socket (node_bind)))
+(allow sps_manager self (capability (net_bind_service)))
+; mDNS 仅连接共享系统守护进程，不直接接管其 UDP 监听。
+(allow sps_manager self (unix_stream_socket (create read write getattr connect getopt setopt shutdown)))
+(allow sps_manager mdnsd_socket (sock_file (write)))
+(allow sps_manager mdnsd (unix_stream_socket (connectto)))
+; dnssd_clientstub 通过 SCM_RIGHTS 发送 socketpair 的错误码回传端。
+; mdnsd 收取该可读写 FD 后只回复状态码，不获得认证文件读取权限。
+(allow mdnsd sps_manager (fd (use)))
+(allow mdnsd sps_manager (unix_stream_socket (read write)))
+; Bionic 的网络标记客户端连接 netd 的 fwmarkd，继承普通网络客户端的精确端点。
+(allow sps_manager fwmarkd_socket (sock_file (write)))
+(allow sps_manager netd (unix_stream_socket (connectto)))
+; SPS/NQPTP 的 getaddrinfo 使用 Android DNS 代理，实际审计已确认该端点访问。
+(allow sps_manager dnsproxyd_socket (sock_file (write)))
+; fwmarkd 通过 SCM_RIGHTS 接收自有网络 socket；沿用 netdomain 对 netd 的网络 FD 操作集合。
+(allow netd sps_manager (fd (use)))
+(allow netd sps_manager (tcp_socket (read write getattr setattr getopt setopt)))
+(allow netd sps_manager (udp_socket (read write getattr setattr getopt setopt)))
+
+; 专用请求属性只连接 init 中的固定 start 动作，不授予 ctl 属性权限。
+(allow sps_manager property_socket (sock_file (write)))
+(allow sps_manager init (unix_stream_socket (connectto)))
+(allow sps_manager sps_manager_start_mdns_prop (property_service (set)))
+
+; 仅查询自己的进程/子进程与网络状态；不增加跨域 ptrace 或任意进程信号权限。
+(allow sps_manager proc (dir (read getattr search open)))
+(allow sps_manager proc (lnk_file (read getattr)))
+(allow sps_manager proc (file (read getattr open)))
+(allow sps_manager proc_net (dir (read getattr search open)))
+(allow sps_manager proc_net (file (read getattr open)))
+(allow sps_manager self (dir (read getattr search open)))
+(allow sps_manager self (lnk_file (read getattr)))
+(allow sps_manager self (file (read getattr open)))
+; getifaddrs 查询接口和路由，只允许 netlink 查询消息。
+(allow sps_manager self (netlink_route_socket (create bind read write getattr getopt setopt nlmsg_read)))
+
+; AAudio 通过 Binder 连接 audioserver，允许共享内存与必要的回调。
+(allow sps_manager binder_device (chr_file (read write getattr open ioctl map)))
+(allow sps_manager servicemanager (binder (call transfer)))
+(allow servicemanager sps_manager (binder (transfer)))
+; 对应 binder_use 的反向查询：servicemanager 读取调用者的 /proc/PID/attr/current。
+; 缺少这些权限会让 AudioSystem 反复等待 AudioFlinger，并阻塞播放线程退出。
+(allow servicemanager sps_manager (dir (search)))
+(allow servicemanager sps_manager (file (read open)))
+(allow servicemanager sps_manager (process (getattr)))
+(allow sps_manager audioserver_service (service_manager (find)))
+(allow sps_manager audio_service (service_manager (find)))
+; 实际投放时 player/ap2_ptp 线程调用 system_server，只有 call 被拒绝。
+; 播放复测继续证明需要传入 Binder 对象；不增加服务发现、文件访问或反向 call。
+(allow sps_manager system_server (binder (call transfer)))
+(allow sps_manager audioserver (binder (call transfer)))
+(allow audioserver sps_manager (binder (call transfer)))
+(allow sps_manager audioserver (fd (use)))
+(allow audioserver sps_manager (fd (use)))
+(allow sps_manager audioserver_tmpfs (file (read write getattr map)))
+(allow sps_manager ashmem_device (chr_file (read write getattr open ioctl map)))
+
+; 验证安全边界；已有平台 domain 属性继承的权限由编译结果另行列出审查。
+(neverallow appdomain sps_manager (process (transition dyntransition)))
+(typeattribute sps_manager_unprivileged_app)
+(typeattributeset sps_manager_unprivileged_app (and (appdomain) (not (su))))
+(neverallow sps_manager_unprivileged_app sps_manager_auth_file (file (read write open map)))
+(neverallow sps_manager sps_manager_auth_file (file (write create append unlink rename)))
+(neverallow sps_manager sps_receiver_exec (file (write create append unlink rename)))
+(neverallow sps_manager ctl_default_prop (property_service (set)))
+(neverallow sps_manager ctl_mdnsd_prop (property_service (set)))
+(neverallow sps_manager sps_manager_install_prop (property_service (set)))
+(neverallow sps_manager self (process (dyntransition)))

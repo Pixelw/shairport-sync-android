@@ -2155,7 +2155,9 @@ int parse_options(int argc, char **argv) {
   config.service_type = APST_classic;
 #endif
 
-  config.service_name = service_name(raw_service_name);
+  /* 受管理名称按字面传入，不展开占位符；不改变传统部署的名称行为。 */
+  const char *managed_name = getenv("SPS_LITERAL_NAME");
+  config.service_name = managed_name && *managed_name ? strdup(managed_name) : service_name(raw_service_name);
 
 #ifdef CONFIG_MQTT
   // mqtt topic was not set. As we have the service name just now, set it

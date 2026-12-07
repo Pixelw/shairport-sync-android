@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: MIT
+/system/bin/sps-managerd -- u:object_r:sps_manager_exec:s0
+/data/adb/shairport-sync-android(/.*)? u:object_r:sps_manager_data_file:s0
+/data/adb/shairport-sync-android/auth(/.*)? u:object_r:sps_manager_auth_file:s0
+/data/adb/shairport-sync-android/versions/[^/]+/(shairport-sync|nqptp|config-check) -- u:object_r:sps_receiver_exec:s0
+/dev/shairport-sync-android-ipc(/.*)? u:object_r:sps_manager_runtime_file:s0

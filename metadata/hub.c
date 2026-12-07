@@ -817,11 +817,13 @@ void metadata_hub_thread_cleanup_function(__attribute__((unused)) void *arg) {
   metadata_hub_close();
 }
 
+/* 安装根清理处理器后启用协作停止，保证空队列等待可以退出并被 join。 */
 void *metadata_hub_thread_function(__attribute__((unused)) void *ignore) {
   //  #include <syscall.h>
   //  debug(1, "metadata_hub_thread_function PID %d", syscall(SYS_gettid));
   metadata_package pack;
   pthread_cleanup_push(metadata_hub_thread_cleanup_function, NULL);
+  lx_worker_ready();
   while (1) {
     pc_queue_get_item(&metadata_hub_queue, &pack);
     pthread_cleanup_push(metadata_pack_cleanup_function, (void *)&pack);

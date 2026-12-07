@@ -149,7 +149,18 @@ class PlayerV2Activity : ComponentActivity(), SPSCompanionService.Observer {
                 finishAndRemoveTask()
             }
         })
-        setContent { PlayerScreen(screen, controlsState) { service?.command(it) } }
+        setContent {
+            Box(Modifier.fillMaxSize()) {
+                PlayerScreen(screen, controlsState) { service?.command(it) }
+                BasicText("设置", Modifier.align(Alignment.TopEnd).padding(16.dp)
+                    .background(Color.Black.copy(alpha = .5f), RoundedCornerShape(12.dp))
+                    .clickable { startActivity(Intent(this@PlayerV2Activity, ManagerActivity::class.java)) }
+                    .padding(horizontal = 20.dp, vertical = 14.dp), style = TextStyle(color = Color.White, fontSize = 17.sp))
+            }
+        }
+        if (!automatic && !getSharedPreferences("manager", 0).getBoolean("seen", false)) {
+            startActivity(Intent(this, ManagerActivity::class.java))
+        }
         startForegroundService(Intent(this, SPSCompanionService::class.java))
     }
 

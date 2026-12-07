@@ -18,6 +18,10 @@
 #include <string.h>
 #include <time.h>
 #include <stdatomic.h>
+#include <openssl/hmac.h>
+#include <openssl/rand.h>
+#include <openssl/crypto.h>
+#include <sys/stat.h>
 
 #define MAX_ART (4U * 1024U * 1024U)
 #define VOLUME_SOCKET_NAME "org.shairport.sync.android.volume.v1"
@@ -36,6 +40,8 @@ static uint32_t timing_timestamp;
 static atomic_int enabled;
 static int started;
 static uid_t allowed_uid;
+static int tcp_mode;
+static unsigned char auth_key[32];
 static pthread_t thread, volume_thread, volume_events_thread;
 static atomic_int volume_enabled;
 static int volume_events_started;
@@ -109,11 +115,37 @@ static int transfer(int fd, void *data, size_t length, int writing) {
   return transfer_until(fd, data, length, writing, monotonic_ms() + 2000);
 }
 
+/* 双随机挑战与角色分离的 HMAC；未认证连接不会进入业务协议。 */
+static int authenticate(int fd, int server, const char *purpose, int64_t deadline) {
+  unsigned char own[32], peer[32], transcript[65], proof[32], expected[32];
+  unsigned int size;
+  if (RAND_bytes(own, 32) != 1) return -1;
+  if (server) {
+    if (transfer_until(fd, own, 32, 1, deadline) || transfer_until(fd, peer, 32, 0, deadline)) return -1;
+    memcpy(transcript, own, 32); memcpy(transcript + 32, peer, 32);
+  } else {
+    if (transfer_until(fd, peer, 32, 0, deadline) || transfer_until(fd, own, 32, 1, deadline)) return -1;
+    memcpy(transcript, peer, 32); memcpy(transcript + 32, own, 32);
+  }
+  transcript[64] = purpose[0];
+  HMAC(EVP_sha256(), auth_key, 32, transcript, 65, expected, &size);
+  if (server) {
+    if (transfer_until(fd, proof, 32, 0, deadline) || CRYPTO_memcmp(proof, expected, 32)) return -1;
+    transcript[64] = purpose[1];
+    HMAC(EVP_sha256(), auth_key, 32, transcript, 65, proof, &size);
+    return transfer_until(fd, proof, 32, 1, deadline);
+  }
+  if (transfer_until(fd, expected, 32, 1, deadline)) return -1;
+  transcript[64] = purpose[1];
+  HMAC(EVP_sha256(), auth_key, 32, transcript, 65, expected, &size);
+  return transfer_until(fd, proof, 32, 0, deadline) || CRYPTO_memcmp(proof, expected, 32) ? -1 : 0;
+}
+
 int sps_companion_system_volume(int request, double *volume) {
   if (!volume_enabled) return 0;
   int result = 0, prior;
   lx_worker_defer(LX_STOP_DEFERRED, &prior);
-  int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+  int fd = socket(tcp_mode ? AF_INET : AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
   if (fd >= 0) {
     int64_t deadline = monotonic_ms() + 200;
     struct sockaddr_un addr = {.sun_family = AF_UNIX};
@@ -121,11 +153,20 @@ int sps_companion_system_volume(int request, double *volume) {
     struct ucred peer;
     socklen_t peer_size = sizeof(peer);
     uint32_t message[] = {htonl(VOLUME_MAGIC), htonl((uint32_t)request)};
-    /* 抽象 Unix stream 在监听队列已满时返回 EAGAIN，直接回退。 */
-    if (!connect(fd, (struct sockaddr *)&addr,
-                 offsetof(struct sockaddr_un, sun_path) + sizeof(VOLUME_SOCKET_NAME)) &&
-        !getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &peer_size) && peer.uid == allowed_uid &&
-        !transfer_until(fd, message, sizeof(message), 1, deadline) &&
+    int connected;
+    if (tcp_mode) {
+      struct sockaddr_in tcp = {.sin_family = AF_INET, .sin_port = htons(19721), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+      connected = connect(fd, (struct sockaddr *)&tcp, sizeof(tcp));
+      if (connected && errno == EINPROGRESS) {
+        struct pollfd p = {.fd = fd, .events = POLLOUT}; int error = 0; socklen_t n = sizeof(error);
+        connected = lx_worker_poll(&p, 1, 100) > 0 && !getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &n) && !error ? 0 : -1;
+      }
+      if (!connected) connected = authenticate(fd, 0, "VS", deadline);
+    } else {
+      connected = connect(fd, (struct sockaddr *)&addr, offsetof(struct sockaddr_un, sun_path) + sizeof(VOLUME_SOCKET_NAME));
+      if (!connected) connected = getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &peer_size) || peer.uid != allowed_uid;
+    }
+    if (!connected && !transfer_until(fd, message, sizeof(message), 1, deadline) &&
         !transfer_until(fd, message, sizeof(message), 0, deadline) &&
         ntohl(message[0]) == VOLUME_MAGIC && ntohl(message[1]) <= VOLUME_SCALE) {
       uint32_t value = ntohl(message[1]);
@@ -347,7 +388,8 @@ static void *serve(void *unused) {
     client = accept4(listener, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
     if (client < 0) continue;
     struct ucred peer; socklen_t size = sizeof(peer);
-    if (getsockopt(client, SOL_SOCKET, SO_PEERCRED, &peer, &size) || peer.uid != allowed_uid) {
+    if (tcp_mode ? authenticate(client, 1, "CS", monotonic_ms() + 1000) :
+        (getsockopt(client, SOL_SOCKET, SO_PEERCRED, &peer, &size) || peer.uid != allowed_uid)) {
       close(client); client = -1; continue;
     }
     uint64_t cover = 0;
@@ -374,14 +416,25 @@ void sps_companion_start(void) {
   if (started || !config.cfg) return;
   config_lookup_bool(config.cfg, "android_companion.enabled", &on);
   config_lookup_int(config.cfg, "android_companion.allowed_uid", &uid);
-  if (!on) return;
-  if (uid < 10000) { warn("Companion: configure the installed App UID (>=10000)."); return; }
+  const char *key_path = getenv("SPS_AUTH_FILE");
+  tcp_mode = key_path != NULL;
+  if (!on && !tcp_mode) return;
+  if (tcp_mode) {
+    int fd = open(key_path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC); struct stat st;
+    int ok = fd >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_uid == geteuid() &&
+      (st.st_mode & 0777) == 0600 && st.st_size == 32 && read(fd, auth_key, 32) == 32;
+    if (fd >= 0) close(fd);
+    if (!ok) { warn("Companion: invalid private authentication file."); return; }
+  } else if (uid < 10000) { warn("Companion: configure App UID."); return; }
   allowed_uid = uid;
-  listener = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+  listener = socket(tcp_mode ? AF_INET : AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
   struct sockaddr_un addr = {.sun_family = AF_UNIX};
   memcpy(addr.sun_path + 1, SOCKET_NAME, strlen(SOCKET_NAME));
-  if (listener < 0 || bind(listener, (struct sockaddr *)&addr,
-      offsetof(struct sockaddr_un, sun_path) + 1 + strlen(SOCKET_NAME)) || listen(listener, 1)) {
+  struct sockaddr_in tcp = {.sin_family = AF_INET, .sin_port = htons(19720), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+  int reuse = 1;
+  if (listener >= 0) setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+  if (listener < 0 || bind(listener, tcp_mode ? (struct sockaddr *)&tcp : (struct sockaddr *)&addr,
+      tcp_mode ? sizeof(tcp) : offsetof(struct sockaddr_un, sun_path) + 1 + strlen(SOCKET_NAME)) || listen(listener, 2)) {
     warn("Companion: local listener unavailable: %s", strerror(errno)); cleanup(NULL); return;
   }
   struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);

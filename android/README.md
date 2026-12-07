@@ -1,7 +1,7 @@
 # Android ARMv7 / API 27
 
 This fork ports Shairport Sync 5.6.2 and NQPTP 1.2.9 to Android 8.1 using public
-NDK AAudio. The native build produces two PIE executables. An optional Java Companion App
+NDK AAudio. The native build produces two PIE executables. An optional Kotlin Companion App
 under `app/` displays playback metadata and provides AirPlay 2 controls; see
 [Companion App](COMPANION.md) for its separate Gradle build and deployment.
 The port targets Bionic ARM EABI (softfp calling convention), with static public
@@ -99,6 +99,13 @@ configuration and UID-checked bridge setup. External command hooks, FIFO output
 and shell-based config display are deliberately disabled in this port.
 
 ## Validation boundaries
+
+The fingerprint-locked LX04 Plan B candidate passed dedicated-domain startup,
+authenticated App management, reboot recovery and user-confirmed synthetic
+AirPlay playback on 2026-11-17 while Enforcing. The final playback audit and
+ordered stop/restart had no related AVC. This remains UID0; long-run metrics,
+objective acoustic synchronization and Mi Note 3 compatibility are unverified.
+See the [Plan B acceptance record](docs/PLAN_B_LX04_SELINUX_ACCEPTANCE.md).
 
 Prior LX04 temporary root/su playback demonstrated buffered AAC 48 kHz and
 realtime ALAC 44.1 kHz, with volume, pause, mute and reconnect. The user confirmed

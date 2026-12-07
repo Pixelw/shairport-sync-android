@@ -7,6 +7,7 @@
 #include "ipc_channel.h"
 #include "smi_file.h"
 #include <errno.h>
+#include <stdlib.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <string.h>
@@ -22,7 +23,7 @@ static pthread_mutex_t read_lock=PTHREAD_MUTEX_INITIALIZER;
 
 int lx_ipc_writer_start(int reset){
   if(owner>=0){errno=EALREADY;return -1;}
-  writer_dir=lx_smi_open_directory(LX_IPC_DIRECTORY);
+  writer_dir=lx_smi_open_directory(getenv("SPS_IPC_DIRECTORY") ? getenv("SPS_IPC_DIRECTORY") : LX_IPC_DIRECTORY);
   if(writer_dir<0)return -1;
   owner=openat(writer_dir,"owner.lock",O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC,0600);
   struct stat st;
@@ -97,7 +98,7 @@ static int reader_close_locked(void){
 static int reader_open_locked(void){
   if(reader>=0 && lx_smi_is_current(reader_dir,reader) && writer_alive())return 0;
   reader_close_locked();
-  reader_dir=lx_smi_open_directory(LX_IPC_DIRECTORY);
+  reader_dir=lx_smi_open_directory(getenv("SPS_IPC_DIRECTORY") ? getenv("SPS_IPC_DIRECTORY") : LX_IPC_DIRECTORY);
   if(reader_dir<0)goto fail;
   reader_owner=openat(reader_dir,"owner.lock",O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);
   if(reader_owner<0 || !owner_valid(reader_owner) || !writer_alive())goto fail;
@@ -118,7 +119,7 @@ void lx_ipc_reader_begin(void){
   pthread_mutex_lock(&read_lock);
   if(held_generation>=0)close(held_generation);
   held_generation=-1;
-  int directory=lx_smi_open_directory(LX_IPC_DIRECTORY);
+  int directory=lx_smi_open_directory(getenv("SPS_IPC_DIRECTORY") ? getenv("SPS_IPC_DIRECTORY") : LX_IPC_DIRECTORY);
   if(directory>=0){
     held_generation=lx_smi_open_reader(directory);
     if(held_generation>=0){struct stat st;if(!fstat(held_generation,&st)){previous_dev=st.st_dev;previous_ino=st.st_ino;}else{close(held_generation);held_generation=-1;}}

@@ -89,6 +89,11 @@ def main():
                 run(command, log, source, config_env)
         shutil.copy2(source/project, output/project)
         artifacts[project] = audit(output/project, ndk, tool)
+    # 配置检查器仅链接 libconfig，不加载音频或网络后端。
+    subprocess.run([str(tool/'armv7a-linux-androideabi27-clang'), '-O2', '-fPIE', '-pie',
+                    '-Wl,-z,relro,-z,now', '-I'+str(prefix/'include'),
+                    str(ROOT/'installer/config-check.c'), '-L'+str(prefix/'lib'), '-lconfig',
+                    '-o', str(output/'config-check')], check=True)
     (output/'manifest.json').write_text(json.dumps({'target': 'ARMv7/Bionic/API27/PIE', 'ndk_revision': '27.3.13750724', 'artifacts': artifacts, 'sources': sources, 'shared_headers': {p.name: digest(p) for p in sorted((ROOT/'include').glob('*.h'))}}, indent=2)+'\n')
     print('PASS: SPS and NQPTP built; ELF/ABI/API27 import audits passed. Output: '+str(output), flush=True)
 

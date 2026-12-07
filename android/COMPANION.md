@@ -1,3 +1,13 @@
+# Plan B（0.3.0）
+
+LX04 无 App su 环境新增电脑安装方案：一个原生 root 管理进程直接监管 SPS/NQPTP，并通过独立认证回环接口为 App 提供管理操作。原 Magisk Plan A 继续保留。离线安装脚本、系统改动、恢复及验证边界见 [PLAN_B.md](docs/PLAN_B.md)。安装、重启和播放验收由用户执行；未将编译或主机模拟结果当作 LX04 已支持证据。
+
+# 安装器版本说明（2026-11-11）
+
+当前 APK 新增 root 原生服务管理，并内置 ARMv7/API27 原生包。构建前先运行原生构建，Gradle 使用 `./gradlew … --no-daemon`。管理目录、TCP 双向认证、配置编辑、首轮人工测试及未完成项见 [INSTALLER.md](docs/INSTALLER.md)。设备验证由用户执行，尚未完整验收。
+
+下文描述早期独立播放桥接，关于“不安装原生组件”“APK 不包含二进制”“不开放 TCP”的说明仅适用于旧部署模式。受管理安装使用回环 TCP，普通播放 UI 本身仍不依赖反复 root 授权。
+
 # Companion App（LX04 / Android 8.1）
 
 Shairport Sync Android 是本机播放信息与控制界面。`SPSCompanionService` 使用
@@ -74,7 +84,7 @@ Companion 桥接和允许 SPS 调音的配置。Android AAudio 在开关开启�
 ## 页面行为
 
 - 默认页面为 Kotlin/Compose `PlayerV2Activity`，应用图标、通知及新会话自动弹出均使用该页；
-  旧 `PlaybackActivity` 保留为非导出页面。以 800×480 横屏为主要布局目标。
+  以 800×480 横屏为主要布局目标；旧播放器及其 Manifest 注册已移除。
 - 展示态为系统格式的当前时间、大尺寸圆角正方形封面及单行“歌曲名 · 艺术家名”；
   歌曲名纯白，艺术家为 60% 白色，超长文本连续滚动。四周至少留 24dp。
 - 点击非按钮区域切换 Homeview 风格叠层控件的显示/隐藏：歌曲名、艺术家、只读进度及播放/暂停、上一首、下一首。
@@ -156,3 +166,10 @@ release 启用 R8 代码优化、混淆和资源缩减，使用默认 `proguard-
 混淆映射位于 `android/app/build/outputs/mapping/release/`，应与对应 APK 一起保留以供排错。
 本次设备部署使用现有本机开发证书签名，保持覆盖安装和 UID，不代表正式发行签名。
 部署验证和原生服务启动状态见 `android/outputs/player-v2-release/VALIDATION.md`。
+
+
+### Kotlin 全量迁移（0.2.3 / 2026-11-11）
+
+App 自有实现全部使用 Kotlin，保留原有包名与组件名称。共享状态、前台服务、开机广播、桥接认证、连接、系统音量和 root 进程工具完成语言迁移；线程、同步锁、超时和协议维持原有设计。旧播放器已删除，当前播放器为 PlayerV2Activity。原生 C、管理脚本、依赖版本和持久化格式未因本次迁移改变。
+
+本地回归、构建及人工复测边界见 `android/outputs/kotlin-migration/VALIDATION.md`（不提交产物）。设备功能验证由用户执行。

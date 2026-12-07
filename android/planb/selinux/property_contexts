@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: MIT
+sys.sps_android.mdns_start u:object_r:sps_manager_start_mdns_prop:s0
+persist.sps_android.ready u:object_r:sps_manager_install_prop:s0
