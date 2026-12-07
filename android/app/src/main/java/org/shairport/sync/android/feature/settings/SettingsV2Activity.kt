@@ -76,10 +76,10 @@ class SettingsV2Activity : ComponentActivity() {
         super.onStop()
     }
 
-    private fun work(label: String, job: () -> String, done: (String) -> Unit = {}) {
+    private fun work(label: String? = null, job: () -> String, done: (String) -> Unit = {}) {
         if (busy) return
         busy = true
-        message = "$label…"
+        message = label?.let { "$it…" }.orEmpty()
         NativeManager.executor.execute {
             val result = runCatching(job)
             runOnUiThread {
@@ -91,7 +91,7 @@ class SettingsV2Activity : ComponentActivity() {
         }
     }
 
-    private fun refresh() = work("读取服务状态", {
+    private fun refresh() = work(job = {
         try {
             manager.operation("status")
         } catch (failure: Exception) {
@@ -186,7 +186,7 @@ class SettingsV2Activity : ComponentActivity() {
                         else -> "设置"
                     }, style = MaterialTheme.typography.titleLarge)
                 }
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (busy && message.isNotEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (message.isNotEmpty()) Text(message, Modifier.padding(vertical = 6.dp))
                 when (page) {
                     "config" -> Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -247,7 +247,7 @@ class SettingsV2Activity : ComponentActivity() {
                             }
                         }
                         TextButton(enabled = !busy, onClick = {
-                            if (manager.planB()) refresh() else work("检测 root", { manager.rootStatus() }) { refresh() }
+                            if (manager.planB()) refresh() else work(job = { manager.rootStatus() }) { refresh() }
                         }) { Text(if (manager.planB()) "刷新状态" else "检测 root / 刷新状态") }
                     }
                 }
@@ -404,7 +404,7 @@ class SettingsV2Activity : ComponentActivity() {
         var automatic by rememberSaveable { mutableStateOf(false) }
         var warnings by rememberSaveable { mutableStateOf(false) }
         var logs by remember { mutableStateOf("") }
-        fun load() = work("读取日志", { manager.operation("logs", component) }) { value ->
+        fun load() = work(job = { manager.operation("logs", component) }) { value ->
             logs = value.lineSequence().filterNot {
                 Regex("(?i)auth|pair|token|password|secret|key|title|artist|album|metadata|device.*name|sender").containsMatchIn(it)
             }.joinToString("\n")
