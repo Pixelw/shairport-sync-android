@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-package org.shairport.sync.android
+package org.shairport.sync.android.core
 
 import android.content.Context
 import org.json.JSONObject

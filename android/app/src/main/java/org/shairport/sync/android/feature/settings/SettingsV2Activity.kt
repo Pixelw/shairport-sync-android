@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-package org.shairport.sync.android
+package org.shairport.sync.android.feature.settings
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import org.shairport.sync.android.core.NativeManager
 import java.util.Locale
 import kotlin.math.roundToInt
 

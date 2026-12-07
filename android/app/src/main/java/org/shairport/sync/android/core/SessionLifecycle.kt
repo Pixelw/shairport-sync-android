@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-package org.shairport.sync.android
+package org.shairport.sync.android.core
 
 /** 与 Android 无关的会话状态机；所有调用限定在 Service 主线程。 */
 internal class SessionLifecycle {

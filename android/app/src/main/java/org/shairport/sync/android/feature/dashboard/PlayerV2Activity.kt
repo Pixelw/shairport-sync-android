@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-package org.shairport.sync.android
+package org.shairport.sync.android.feature.dashboard
 
 import android.content.BroadcastReceiver
 import android.content.ComponentName
@@ -94,6 +94,9 @@ import androidx.core.graphics.scale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import org.shairport.sync.android.R
+import org.shairport.sync.android.core.SPSCompanionService
+import org.shairport.sync.android.feature.settings.SettingsV2Activity
 import java.util.Date
 import java.util.Locale
 import kotlin.math.exp

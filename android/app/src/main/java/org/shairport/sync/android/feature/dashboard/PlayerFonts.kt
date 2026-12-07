@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-package org.shairport.sync.android
+package org.shairport.sync.android.feature.dashboard
 
 import java.util.regex.Pattern
 

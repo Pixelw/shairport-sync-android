@@ -61,7 +61,7 @@ stop_installed() {
 }
 initialize_app() {
   [ -d /data/user/0/org.shairport.sync.android ] && [ ! -L /data/user/0/org.shairport.sync.android ] || fail 'APK must be installed'
-  am broadcast -a org.shairport.sync.android.INITIALIZE_PLAN_B -n org.shairport.sync.android/.ProvisioningReceiver >/dev/null
+  am broadcast -a org.shairport.sync.android.INITIALIZE_PLAN_B -n org.shairport.sync.android/.core.ProvisioningReceiver >/dev/null
   i=0
   while [ ! -f "$APP/manager.key" ] || [ ! -f "$APP/bridge.key" ]; do i=$((i+1)); [ "$i" -lt 20 ] || fail 'app initialization timed out'; sleep 1; done
   [ -d "$APP" ] && [ ! -L "$APP" ] || fail 'unsafe app private directory'
@@ -78,7 +78,7 @@ initialize_app() {
 }
 enable_app() {
   # 提前固定 Plan B 路由，首次策略重启期间连接失败也不能回退到 App su 后端。
-  am broadcast -a org.shairport.sync.android.ENABLE_PLAN_B -n org.shairport.sync.android/.ProvisioningReceiver >/dev/null
+  am broadcast -a org.shairport.sync.android.ENABLE_PLAN_B -n org.shairport.sync.android/.core.ProvisioningReceiver >/dev/null
   i=0; while [ ! -f "$APP/plan-b" ]; do i=$((i+1)); [ "$i" -lt 15 ] || fail 'app mode activation timed out'; sleep 1; done
 }
 operation=${1:-preflight}; shift || true

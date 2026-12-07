@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-package org.shairport.sync.android
+package org.shairport.sync.android.core
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -20,6 +20,9 @@ import android.provider.Settings
 import androidx.core.content.edit
 import org.json.JSONException
 import org.json.JSONObject
+import org.shairport.sync.android.R
+import org.shairport.sync.android.feature.dashboard.PlayerV2Activity
+import org.shairport.sync.android.feature.settings.SettingsV2Activity
 
 /** 常驻桥接服务；生命周期与原生 SPS/NQPTP 完全独立。 */
 class SPSCompanionService : Service(), CompanionConnection.Listener {
