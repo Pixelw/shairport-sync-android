@@ -23,7 +23,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.lerp
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -37,12 +41,22 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.key
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -156,28 +170,9 @@ class PlayerV2Activity : ComponentActivity(), SPSCompanionService.Observer {
             }
         })
         setContent {
-            Box(Modifier.fillMaxSize()) {
-                PlayerScreen(screen, controlsState) { service?.command(it) }
-                Box(
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(16.dp)
-                        .size(50.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = .5f))
-                        .clickable(role = Role.Button) {
-                            startActivity(Intent(this@PlayerV2Activity, SettingsV2Activity::class.java))
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        painterResource(R.drawable.rounded_settings_24),
-                        contentDescription = "设置",
-                        modifier = Modifier.size(26.dp),
-                        tint = Color.White
-                    )
-                }
-            }
+            PlayerScreen(screen, controlsState, openSettings = {
+                startActivity(Intent(this, SettingsV2Activity::class.java))
+            }) { service?.command(it) }
         }
         if (!automatic && !getSharedPreferences("manager", 0).getBoolean("seen", false)) {
             startActivity(Intent(this, SettingsV2Activity::class.java))
@@ -241,7 +236,11 @@ class PlayerV2Activity : ComponentActivity(), SPSCompanionService.Observer {
         screen = DisplaySnapshot(
             title = if (waiting) "等待 AirPlay" else state!!.title.ifEmpty { "未知歌曲" },
             artist = if (waiting) "Shairport Sync Android" else state!!.artist.takeUnless { it.isBlank() },
-            artwork = if (waiting) null else current.artwork()
+            artwork = if (waiting) null else current.artwork(),
+            track = state?.takeIf {
+                !stopped && it.originalMetadata && it.title.isNotBlank() &&
+                    it.artist.isNotBlank() && it.duration > 0
+            }?.let { LyricsTrack(it.title.trim(), it.artist.trim(), it.duration) }
         )
         controlsState.value = ControlsSnapshot(
             position = if (waiting) 0 else state!!.positionAt(
@@ -268,7 +267,8 @@ class PlayerV2Activity : ComponentActivity(), SPSCompanionService.Observer {
 private data class DisplaySnapshot(
     val title: String = "等待 AirPlay",
     val artist: String? = "Shairport Sync Android",
-    val artwork: Bitmap? = null
+    val artwork: Bitmap? = null,
+    val track: LyricsTrack? = null
 )
 
 private data class ControlsSnapshot(
@@ -286,6 +286,7 @@ private data class ControlsSnapshot(
 private fun PlayerScreen(
     state: DisplaySnapshot,
     controlsState: State<ControlsSnapshot>,
+    openSettings: () -> Unit,
     command: (String) -> Unit
 ) {
     var controls by rememberSaveable { mutableStateOf(false) }
@@ -336,9 +337,34 @@ private fun PlayerScreen(
             .fillMaxSize()
             .background(Color.Black.copy(alpha = .18f)))
         // 子按钮会消费点击（禁用时也消费），背景只处理非按钮区域的显隐切换。
-        PlayerLayout(state, controlsState, controls, clock) {
+        // 切换曲目时同时丢弃旧状态与请求，控制界面切换不影响查询。
+        val lyrics = key(state.track) {
+            produceState<List<Lyric>>(emptyList()) {
+                value = state.track?.loadLyrics().orEmpty()
+            }.value
+        }
+        PlayerLayout(state, controlsState, controls, clock, lyrics) {
             interaction()
             command(it)
+        }
+        if (controls) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(16.dp)
+                    .size(50.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = .5f))
+                    .clickable(role = Role.Button, onClick = openSettings),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painterResource(R.drawable.rounded_settings_24),
+                    contentDescription = "设置",
+                    modifier = Modifier.size(26.dp),
+                    tint = Color.White
+                )
+            }
         }
         // 展示态的透明触摸层吞掉首次唤出手势，避免点到尚未显示的播放按钮。
         if (!controls) Box(
@@ -391,39 +417,72 @@ private fun currentTimeText(): String {
     return text
 }
 
+private const val CLOCK_AND_LYRICS_SP = 26
+
 @Composable
 private fun PlayerLayout(
     state: DisplaySnapshot,
     controlsState: State<ControlsSnapshot>,
     controls: Boolean,
     clock: String,
+    lyrics: List<Lyric> = emptyList(),
     command: (String) -> Unit
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
+        val split = !controls && lyrics.isNotEmpty()
+        val slide = remember { Animatable(0f) }
+        val opacity = remember { Animatable(0f) }
+        LaunchedEffect(split, state.track) {
+            // 切歌或打开控件会取消当前过渡，避免旧歌词延迟出现。
+            opacity.snapTo(0f)
+            if (split) {
+                slide.animateTo(1f, tween(350))
+                opacity.animateTo(1f, tween(250))
+            } else {
+                slide.animateTo(0f, tween(250))
+            }
+        }
+        val progress = slide.value
         val availableCoverHeight by animateDpAsState(
             (maxHeight - 48.dp - if (controls) 24.dp else 80.dp).coerceAtLeast(48.dp),
             tween(250), label = "availableCoverHeight"
         )
-        val availableCoverWidth = (maxWidth - 48.dp).coerceAtLeast(48.dp).coerceAtMost(maxWidth)
         val artworkRatio = state.artwork?.let { it.width.toFloat() / it.height } ?: 1f
-        val coverHeight = minOf(availableCoverHeight, maxHeight, availableCoverWidth / artworkRatio)
+        val fullWidth = minOf(availableCoverHeight * artworkRatio, (maxWidth - 48.dp).coerceAtLeast(1.dp))
+        val columnWidth = minOf(fullWidth, maxWidth * .4f)
+        val coverWidth = lerp(fullWidth, columnWidth, progress)
+        val textWidth = lerp(maxWidth, columnWidth, progress)
+        // 三个元素共用水平对齐进度，结束时左边缘距屏幕 24dp。
+        val inset = 24.dp * progress
+        if (split && progress == 1f) {
+            key(lyrics) {
+                LyricsPanel(lyrics, controlsState, Modifier
+                    .fillMaxSize()
+                    .padding(start = columnWidth + 48.dp, end = 20.dp)
+                    .graphicsLayer { alpha = opacity.value })
+            }
+        }
         Artwork(state.artwork, Modifier
-            .size(width = coverHeight * artworkRatio, height = coverHeight)
-            .align(Alignment.Center))
+            .align(BiasAlignment(-progress, 0f))
+            .padding(start = inset)
+            .size(width = coverWidth, height = coverWidth / artworkRatio))
         AnimatedVisibility(
             !controls,
             Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 24.dp),
+                .align(BiasAlignment(-progress, -1f))
+                .padding(top = 24.dp, start = inset)
+                .widthIn(max = textWidth),
             fadeIn(tween(250)),
             fadeOut(tween(250))
         ) {
-            Label(clock, 26, weight = FontWeight.Bold)
+            Label(clock, CLOCK_AND_LYRICS_SP, weight = FontWeight.Bold)
         }
         AnimatedVisibility(
             !controls,
             Modifier
-                .align(Alignment.BottomCenter)
+                .align(BiasAlignment(-progress, 1f))
+                .padding(start = inset)
+                .widthIn(max = textWidth)
                 .padding(vertical = 24.dp),
             fadeIn(tween(250)),
             fadeOut(tween(250))
@@ -444,10 +503,10 @@ private fun PlayerLayout(
                 Modifier
                     .clipToBounds()
                     .basicMarquee(iterations = Int.MAX_VALUE, velocity = 60.dp, repeatDelayMillis = 5500)
-                    // 边距随文字一起滚动，裁剪区域可延伸到屏幕两侧。
-                    .padding(horizontal = 24.dp),
+                    // 分栏后跑马灯的裁剪宽度与封面一致。
+                    .padding(horizontal = 24.dp - inset),
                 style = TextStyle(
-                    fontSize = 22.sp,
+                    fontSize = (22f - 4f * progress).sp,
                     fontFamily = Inter,
                     fontWeight = FontWeight.Bold
                 ),
@@ -755,4 +814,61 @@ private fun ControlsPreview() {
             )
         }, true, "9:03"
     ) {}
+}
+
+@Composable
+private fun LyricsPanel(lines: List<Lyric>, playback: State<ControlsSnapshot>, modifier: Modifier) {
+    val current by remember(lines, playback) {
+        derivedStateOf {
+            val snapshot = playback.value
+            if (snapshot.positionValid) lines.activeLine(snapshot.position) else -1
+        }
+    }
+    val measurer = rememberTextMeasurer()
+    val normal = TextStyle(
+        color = Color.White.copy(alpha = .56f),
+        fontSize = CLOCK_AND_LYRICS_SP.sp, lineHeight = 33.sp, fontFamily = Inter,
+        fontWeight = FontWeight.Normal
+    )
+    val highlighted = normal.copy(color = Color.White, fontWeight = FontWeight.Bold)
+    BoxWithConstraints(modifier) {
+        val minHeight = 80.dp
+        val gap = 6.dp
+        val maxLines = 3
+        val target = current.coerceAtLeast(0)
+        // 每句按实际换行数增高，用目标句的一半高度抵消列表顶部的半屏留白。
+        val measured = measurer.measure(
+            systemHanText(lines[target].text),
+            style = if (current < 0) normal else highlighted,
+            maxLines = maxLines, overflow = TextOverflow.Ellipsis,
+            constraints = Constraints(maxWidth = constraints.maxWidth)
+        )
+        val offset = with(LocalDensity.current) {
+            maxOf(minHeight.roundToPx(), measured.size.height + 2 * gap.roundToPx()) / 2
+        }
+        val list = rememberLazyListState(target, offset)
+        LaunchedEffect(target, offset) {
+            if (target == list.firstVisibleItemIndex + 1) list.animateScrollToItem(target, offset)
+            else list.scrollToItem(target, offset)
+        }
+        LazyColumn(
+            state = list,
+            userScrollEnabled = false,
+            contentPadding = PaddingValues(vertical = maxHeight / 2),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            items(lines.size) { index ->
+                Box(
+                    Modifier.fillMaxWidth().heightIn(min = minHeight).padding(vertical = gap),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    BasicText(
+                        remember(lines, index) { systemHanText(lines[index].text) },
+                        style = if (current == index) highlighted else normal,
+                        maxLines = maxLines, overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
 }

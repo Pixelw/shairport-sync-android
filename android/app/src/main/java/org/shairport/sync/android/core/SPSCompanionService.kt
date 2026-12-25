@@ -190,7 +190,7 @@ class SPSCompanionService : Service(), CompanionConnection.Listener {
         return try {
             checkNotNull(previous)
             value.put("title", previous.title).put("artist", previous.artist).put("album", previous.album)
-            PlaybackState(value, now)
+            PlaybackState(value, now, originalMetadata = false)
         } catch (_: JSONException) { next }
     }
 

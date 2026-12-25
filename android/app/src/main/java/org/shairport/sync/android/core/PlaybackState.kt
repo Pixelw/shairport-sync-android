@@ -4,7 +4,10 @@ package org.shairport.sync.android.core
 import org.json.JSONObject
 
 /** 当前快照的只读值，不包含任何发送端配对材料。 */
-internal class PlaybackState(value: JSONObject, now: Long) {
+internal class PlaybackState(value: JSONObject, now: Long,
+    /** 文字是否来自本次快照，防止用旧标题查询新曲目。 */
+    val originalMetadata: Boolean = true
+) {
     /** 接收端会话标记。 */
     val session: String = value.optString("session")
     /** 当前播放状态，缺省为停止。 */
