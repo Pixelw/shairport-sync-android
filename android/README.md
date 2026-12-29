@@ -1,6 +1,6 @@
 # Android ARMv7 / API 27
 
-This fork ports Shairport Sync 5.6.2 and NQPTP 1.2.9 to Android 8.1 using public
+This fork ports Shairport Sync 5.9 and NQPTP 1.2.9 to Android 8.1 using public
 NDK AAudio. The native build produces two PIE executables. An optional Kotlin Companion App
 under `app/` displays playback metadata and provides AirPlay 2 controls; see
 [Companion App](COMPANION.md) for its separate Gradle build and deployment.
@@ -11,6 +11,10 @@ The root is the actual receiver source. `nqptp/` is the matching timing daemon;
 `port/` holds their shared implementations and `include/` their shared headers. Build scripts compile these files
 directly. No upstream patch generator, other checkout, or historical test output
 is required. Source origins and licenses are recorded in [NOTICE.md](NOTICE.md).
+
+The 5.9 Android build enables AirPlay 2 MediaRemote relay explicitly with
+`--with-mrp-relay`. The sender must support relay. Apple Home artwork and
+cross-device controls still require device validation.
 
 ## Build
 
@@ -99,6 +103,10 @@ configuration and UID-checked bridge setup. External command hooks, FIFO output
 and shell-based config display are deliberately disabled in this port.
 
 ## Validation boundaries
+
+The device results below apply to the earlier 5.6.2 port. The 5.9 upgrade
+requires fresh device testing for discovery, playback, volume, controls,
+service restart, and synchronization.
 
 The fingerprint-locked LX04 Plan B candidate passed dedicated-domain startup,
 authenticated App management, reboot recovery and user-confirmed synthetic

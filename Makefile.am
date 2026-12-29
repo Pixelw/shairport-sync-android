@@ -35,9 +35,10 @@ noinst_LIBRARIES =
 
 # See below for the flags for the test client program
 
-shairport_sync_SOURCES = shairport.c bonjour_strings.c mdns.c common.c rtp.c \
+shairport_sync_SOURCES = shairport.c common.c rtp.c \
   player.c audio.c loudness.c activity_monitor.c \
   rtsp.c \
+  mdns/mdns.c mdns/mdns_record.c mdns/mdns_record_set.c mdns/mdns_registry.c mdns/mdns_services.c \
   utilities/debug.c \
   utilities/network_utilities.c \
   utilities/rtsp_message_utilities.c \
@@ -96,15 +97,15 @@ AM_CFLAGS+= \
 endif
 
 if USE_AVAHI
-shairport_sync_SOURCES += mdns_avahi.c
+shairport_sync_SOURCES += mdns/mdns_avahi.c
 endif
 
 if USE_TINYSVCMDNS
-shairport_sync_SOURCES += mdns_tinysvcmdns.c tinysvcmdns.c
+shairport_sync_SOURCES += mdns/mdns_tinysvcmdns.c mdns/tinysvcmdns/tinysvcmdns.c
 endif
 
 if USE_EXTERNAL_MDNS
-shairport_sync_SOURCES += mdns_external.c
+shairport_sync_SOURCES += mdns/mdns_external.c
 endif
 
 if USE_ALSA
@@ -121,6 +122,10 @@ endif
 
 if USE_PIPE
 shairport_sync_SOURCES += audio_pipe.c
+endif
+
+if USE_BLOCKAUDIO
+shairport_sync_SOURCES += audio_blockaudio.c
 endif
 
 if USE_DUMMY
@@ -150,11 +155,11 @@ AM_CXXFLAGS += -std=c++11
 endif
 
 if USE_DNS_SD
-shairport_sync_SOURCES += mdns_dns_sd.c
+shairport_sync_SOURCES += mdns/mdns_dns_sd.c
 endif
 
 if USE_METADATA
-shairport_sync_SOURCES += metadata/pc_queue.c metadata/core.c metadata/audio_bitrate.c
+shairport_sync_SOURCES += metadata/pc_queue.c metadata/core.c metadata/audio_bitrate.c mdns/mdns_metadata.c
 endif
 
 if USE_METADATA_PIPE
@@ -191,6 +196,10 @@ shairport_sync_SOURCES += ap2_buffered_audio_processor.c \
 
 if USE_METADATA_HUB
 shairport_sync_SOURCES += metadata/metadata_hub_handle_command_plist.c
+endif
+
+if USE_MRP_RELAY
+shairport_sync_SOURCES += mrp/mrp_protobuf.c mrp/mrp_relay.c
 endif
 
 shairport_sync_LDADD += lib_pair_ap.a

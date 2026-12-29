@@ -156,6 +156,9 @@ void _die(const char *filename, const int linenumber, const char *format, ...) {
     if(lx_exit_is_main())exit(EXIT_FAILURE);
     pthread_exit(NULL);
   }
+  // with no exit requester (e.g. before debug_init() has been called), exit now:
+  // the caller must never carry on after a die()
+  _Exit(EXIT_FAILURE);
 }
 
 void _warn(const char *filename, const int linenumber, const char *format, ...) {

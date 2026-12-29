@@ -90,6 +90,7 @@
 #include "common.h"
 #include "rtp.h"
 #include "rtsp.h"
+#include "mdns/mdns.h"
 #include "utilities/exit.h"
 #include "utilities/string_utilities.h"
 
@@ -217,6 +218,28 @@ int has_fltp_capable_aac_decoder(void) {
 #endif
 
 #ifdef CONFIG_SOXR
+// libsoxr keeps a process-wide FFT cache and, the first time it is used,
+// registers an atexit() handler that frees it. If that happens after
+// exit_function() has been registered, the cache is freed before
+// exit_function() (and exit_rtsp_listener()) have stopped the threads that
+// use libsoxr, so a thread still inside soxr_oneshot() reads freed memory and
+// the program crashes on exit. Do the same conversions that soxr_time_check()
+// and the player do here, before registering our own exit handlers, so that
+// libsoxr's handler is registered first and therefore runs last. (Only the
+// downsampling conversion goes through the FFT stage, but do both anyway.)
+static void soxr_register_exit_handler_early(void) {
+  const int buffer_length = 352;
+  int32_t inbuffer[buffer_length * 2];
+  int32_t outbuffer[(buffer_length + 1) * 2];
+  memset(inbuffer, 0, sizeof(inbuffer));
+
+  soxr_io_spec_t io_spec = soxr_io_spec(SOXR_INT32_I, SOXR_INT32_I);
+  size_t odone;
+  for (int stuff = -1; stuff <= 1; stuff += 2)
+    soxr_oneshot(buffer_length, buffer_length + stuff, 2, inbuffer, buffer_length, NULL,
+                 outbuffer, buffer_length + stuff, &odone, &io_spec, NULL, NULL);
+}
+
 pthread_t *soxr_time_check_thread = NULL;
 void *soxr_time_check(__attribute__((unused)) void *arg) {
   // this just checks how long it takes to process adding and subtracing a frame
@@ -387,6 +410,7 @@ void usage(char *progname) {
 #if defined(CONFIG_DBUS_INTERFACE) || defined(CONFIG_MPRIS_INTERFACE)
     printf("    --dbus-default-message-bus=BUS Use the BUS specified for the native D-Bus and MPRIS interfaces.\n");
     printf("                            BUS must be \"system\" (default) or \"session\".\n");
+    printf("    --dbus-nametag=TAG      Append TAG to the native D-Bus and MPRIS bus names, e.g. org.gnome.ShairportSync.TAG.\n");
 #endif
     printf("    --log-to-syslog         Send debug and statistics information through syslog\n");
     printf("                            If used, this should be the first command line argument.\n");
@@ -429,6 +453,7 @@ int parse_options(int argc, char **argv) {
 #if defined(CONFIG_DBUS_INTERFACE) || defined(CONFIG_MPRIS_INTERFACE)
   char *dbus_default_message_bus =
       NULL; /* used for picking the "system" or "session" bus as the default */
+  char *cli_dbus_nametag = NULL; /* used for picking up the D-Bus bus name tag */
 #endif
   signed char c; /* used for argument parsing */
   // int i = 0;                     /* used for tracking options */
@@ -465,6 +490,7 @@ int parse_options(int argc, char **argv) {
 #endif
 #if defined(CONFIG_DBUS_INTERFACE) || defined(CONFIG_MPRIS_INTERFACE)
       {"dbus-default-message-bus", 0, POPT_ARG_STRING, &dbus_default_message_bus, 0, NULL, NULL},
+      {"dbus-nametag", 0, POPT_ARG_STRING, &cli_dbus_nametag, 0, NULL, NULL},
 #endif
       {"tolerance", 'z', POPT_ARG_INT, &tolerance_in_frames, 'z', NULL, NULL},
       {"use-stderr", 'u', POPT_ARG_NONE, NULL, 'u', NULL, NULL},
@@ -599,7 +625,7 @@ int parse_options(int argc, char **argv) {
   // seconds then we can add an offset of 5.17 seconds and still leave a second's worth of buffers
   // for unexpected circumstances
 
-  config.model = strdup("ShairportSync");
+  config.model = xstrdup("ShairportSync");
   // config.model = strdup("AirPort10,115");
   //  config.model = strdup("AudioAccessory5,1");
 
@@ -608,25 +634,25 @@ int parse_options(int argc, char **argv) {
   // config.srcvers = strdup("940.23.1");
   // config.srcvers = strdup("366.0");
   // config.srcvers = strdup("950.7.1");
-  config.srcvers = strdup("366.0");
+  config.srcvers = xstrdup("366.0");
 
   // config.osvers = strdup(VERSION);
-  config.osvers = strdup("15.0");
+  config.osvers = xstrdup("15.0");
 
 #ifdef CONFIG_AIRPLAY_2
   config.volumeControlType = 3; // 0 in AP2 seems to mean don't show the volume controls on the
                                 // player. 0 -- 4. 3 seems normal.
 #endif
 
-  config.vv = 0;
+  config.vv = 1;
 
   // make up a firmware version
 #ifdef CONFIG_USE_GIT_VERSION_STRING
   if (git_version_string[0] != '\0')
-    config.firmware_version = strdup(git_version_string);
+    config.firmware_version = xstrdup(git_version_string);
   else
 #endif
-    config.firmware_version = strdup(PACKAGE_VERSION);
+    config.firmware_version = xstrdup(PACKAGE_VERSION);
 
 #ifdef CONFIG_METADATA
   /* Get the metadata setting. */
@@ -746,7 +772,7 @@ int parse_options(int argc, char **argv) {
          addresses. The CLI --address (applied in the second popt pass below)
          overrides this, mirroring general.port / -p. */
       if (config_lookup_string(config.cfg, "general.address", &str))
-        config.address = strdup(str);
+        config.address = xstrdup(str);
 
       /* Get the udp port base setting. */
       if (config_lookup_int(config.cfg, "general.udp_port_base", &value)) {
@@ -1087,7 +1113,7 @@ int parse_options(int argc, char **argv) {
       /* Get the regtype -- the service type and protocol, separated by a dot. Default is
        * "_raop._tcp" */
       if (config_lookup_non_empty_string(config.cfg, "general.regtype", &str))
-        config.regtype = strdup(str);
+        config.regtype = xstrdup(str);
 
       /* Get the volume range, in dB, that should be used If not set, it means you just use the
        * range set by the mixer. */
@@ -1447,6 +1473,12 @@ int parse_options(int argc, char **argv) {
       }
 #endif
 
+#if defined(CONFIG_DBUS_INTERFACE) || defined(CONFIG_MPRIS_INTERFACE)
+      /* Get the D-Bus bus name tag, if any. */
+      if (config_lookup_string(config.cfg, "general.dbus_nametag", &str))
+        config.dbus_nametag = (char *)str;
+#endif
+
 #if defined(CONFIG_MPRIS_INTERFACE)
       /* Get the mpris service sbus setting. */
       if (config_lookup_string(config.cfg, "general.mpris_service_bus", &str)) {
@@ -1532,9 +1564,9 @@ int parse_options(int argc, char **argv) {
         if (strlen(str) == 0)
           config.mqtt_empty_payload_substitute = NULL;
         else
-          config.mqtt_empty_payload_substitute = strdup(str);
+          config.mqtt_empty_payload_substitute = xstrdup(str);
       } else {
-        config.mqtt_empty_payload_substitute = strdup("--");
+        config.mqtt_empty_payload_substitute = xstrdup("--");
       }
 #ifndef CONFIG_AVAHI
       if (config.mqtt_enable_remote) {
@@ -1665,9 +1697,9 @@ int parse_options(int argc, char **argv) {
       if (strlen(str) == 0)
         config.mqtt_empty_payload_substitute = NULL;
       else
-        config.mqtt_empty_payload_substitute = strdup(str);
+        config.mqtt_empty_payload_substitute = xstrdup(str);
     } else {
-      config.mqtt_empty_payload_substitute = strdup("--");
+      config.mqtt_empty_payload_substitute = xstrdup("--");
     }
 #ifndef CONFIG_AVAHI
     if (config.mqtt_enable_remote) {
@@ -1777,6 +1809,23 @@ int parse_options(int argc, char **argv) {
           "\"session\".",
           str);
   }
+
+  if (cli_dbus_nametag != NULL)
+    config.dbus_nametag = cli_dbus_nametag;
+  if (config.dbus_nametag != NULL) {
+    // It must be a valid bus name element and leave room for the longest name it goes into,
+    // the MPRIS name with a process ID added, e.g.
+    // "org.mpris.MediaPlayer2.ShairportSync.Kitchen.i4294967295", within D-Bus's 255 characters.
+    if (!dbus_bus_name_element_is_valid(config.dbus_nametag))
+      die("Invalid dbus_nametag \"%s\". It may contain only the ASCII letters \"A\" to \"Z\" "
+          "and \"a\" to \"z\", the digits \"0\" to \"9\", \"_\" and \"-\", and must not begin "
+          "with a digit.",
+          config.dbus_nametag);
+    if (strlen("org.mpris.MediaPlayer2.ShairportSync.") + strlen(config.dbus_nametag) +
+            strlen(".i4294967295") >
+        255)
+      die("The dbus_nametag \"%s\" is too long.", config.dbus_nametag);
+  }
 #endif
   config.airplay_statusflags |= 1 << 2; // Audio cable is attached
   if (config.password != NULL) {
@@ -1823,7 +1872,7 @@ int parse_options(int argc, char **argv) {
     if (config_lookup_string(config.cfg, "general.nqptp_shared_memory_interface_name", &smi_str)) {
       check_nqptp_shared_memory_interface_name(smi_str,
                                                "general.nqptp_shared_memory_interface_name");
-      config.nqptp_shared_memory_interface_name = strdup(smi_str);
+      config.nqptp_shared_memory_interface_name = xstrdup(smi_str);
     }
   }
   // the command line takes precedence over the configuration file, as it does
@@ -1833,7 +1882,7 @@ int parse_options(int argc, char **argv) {
                                              "--nqptp-shared-memory-interface-name");
     if (config.nqptp_shared_memory_interface_name != NULL)
       free(config.nqptp_shared_memory_interface_name);
-    config.nqptp_shared_memory_interface_name = strdup(cli_nqptp_shared_memory_interface_name);
+    config.nqptp_shared_memory_interface_name = xstrdup(cli_nqptp_shared_memory_interface_name);
   }
   // When this looks like one of several instances on a host -- a specific address
   // or a port has been configured -- derive a per-instance identity from the
@@ -1864,7 +1913,7 @@ int parse_options(int argc, char **argv) {
           nm[k++] = ch;
         }
         nm[k] = '\0';
-        config.nqptp_shared_memory_interface_name = strdup(nm);
+        config.nqptp_shared_memory_interface_name = xstrdup(nm);
         debug(1, "nqptp shared memory interface name derived from name: \"%s\".",
               config.nqptp_shared_memory_interface_name);
       }
@@ -1885,7 +1934,7 @@ int parse_options(int argc, char **argv) {
     }
   }
   if (config.nqptp_shared_memory_interface_name == NULL)
-    config.nqptp_shared_memory_interface_name = strdup(NQPTP_INTERFACE_NAME);
+    config.nqptp_shared_memory_interface_name = xstrdup(NQPTP_INTERFACE_NAME);
   debug(1, "nqptp shared memory interface name: \"%s\".",
         config.nqptp_shared_memory_interface_name);
 
@@ -1908,7 +1957,7 @@ int parse_options(int argc, char **argv) {
       apids[i * 3 - 1] = ':';
   }
 
-  config.airplay_device_id = strdup(apids);
+  config.airplay_device_id = xstrdup(apids);
 
   // Create an airplay psi UUID based on the ap1_prefix.
 
@@ -1939,9 +1988,9 @@ int parse_options(int argc, char **argv) {
   result[8] &= 0x3F;
   result[8] |= 0x80;
 
-  char *psi_uuid = malloc(UUID_STR_LEN + 1); // leave space for the NUL at the end
-  // Produces a UUID string at uuid consisting of lower-case letters
-  uuid_unparse_lower(result, psi_uuid);
+  char *psi_uuid = xmalloc(UUID_STR_LEN + 1); // leave space for the NUL at the end
+  // Produces a UUID string at uuid consisting of upper-case letters, as Apple devices do
+  uuid_unparse_upper(result, psi_uuid);
   config.airplay_psi = psi_uuid;
 
   debug(3, "size of pk is %zu.", sizeof(config.airplay_pk));
@@ -1952,7 +2001,7 @@ int parse_options(int argc, char **argv) {
   for (pk_index = 0; pk_index < sizeof(config.airplay_pk); pk_index++)
     ptr += sprintf(ptr, "%02x", config.airplay_pk[pk_index]);
   *ptr = '\0';
-  config.pk_string = strdup(buf);
+  config.pk_string = xstrdup(buf);
 
   // the features code is a 64-bit number, but in the mDNS advertisement, the least significant 32
   // bit are given first for example, if the features number is 0x1C340405F4A00, it will be given as
@@ -1960,9 +2009,9 @@ int parse_options(int argc, char **argv) {
   // 496155702020608 this setting here is the source of both the plist features response and the
   // mDNS string.
 
-  config.airplay_features = 0x00010340401C4A00; // no AP2 metadata (b50), no AP1 text (b17), no AP1
-                                                // progress (b16), no AP1 artwork (b15)
-                                                // no HomeKit Pairing ability
+  config.airplay_features = 0x00010340401C4A00; // base: no AP2 metadata (b50), no AP1 text (b17),
+                                                // no AP1 progress (b16), no AP1 artwork (b15);
+                                                // bits 46 and 47 (HomeKit pairing) are added below
 
   // These are important for allowing Shairport Sync to be added to Apple home.
   config.airplay_features |= (((uint64_t)1 << 46) | ((uint64_t)1 << 47));
@@ -1970,12 +2019,14 @@ int parse_options(int argc, char **argv) {
   // access control support Bit 47 seems necessary too, but is undocumented.
 
   // This is undocumented, but is set on the APX.
-  // config.airplay_features |= (uint64_t)1 << 22 ;
+  config.airplay_features |= (uint64_t)1 << 22 ;
+  // config.airplay_features |= (uint64_t)1 << 26; // HasUnifiedAdvertiserInfo
 
   // debug(1, "Features: 0x%" PRIx64 ", unmask: 0x%" PRIx64 ", mask: 0x%" PRIx64 ".",
   // config.airplay_features, unmask, mask);
 
   // features=0x0001C340445D0A00 -- AirPort Express
+
 
 #ifdef CONFIG_METADATA
   // If we are asking for metadata, turn on the relevant bits
@@ -2054,17 +2105,17 @@ int parse_options(int argc, char **argv) {
     strcpy(temp_metadata_pipe_name, "/tmp/");
     strcat(temp_metadata_pipe_name, config.appName);
     strcat(temp_metadata_pipe_name, "-metadata");
-    config.metadata_pipename = strdup(temp_metadata_pipe_name);
+    config.metadata_pipename = xstrdup(temp_metadata_pipe_name);
     debug(2, "default metadata_pipename is \"%s\".", temp_metadata_pipe_name);
   }
 #endif
 
   /* if the regtype hasn't been set, do it now */
   if (config.regtype == NULL)
-    config.regtype = strdup("_raop._tcp");
+    config.regtype = xstrdup("_raop._tcp");
 #ifdef CONFIG_AIRPLAY_2
   if (config.regtype2 == NULL)
-    config.regtype2 = strdup("_airplay._tcp");
+    config.regtype2 = xstrdup("_airplay._tcp");
 #endif
 
   if (tdebuglev != 0)
@@ -2086,27 +2137,32 @@ int parse_options(int argc, char **argv) {
 #ifdef CONFIG_AIRPLAY_2
   // don't bother checking for NQPTP if we are providing a classic service
   if (config.service_type != APST_classic) {
-    ptp_send_control_message_string(
-        "T"); // send this message to get nqptp to create the named shm interface
     int response = 0;
+    // Look for the NQPTP service -- it may be there already, e.g.
+    // if Shairport Sync is already running and this is a --displayConfig.
+    response = ptp_shm_interface_open();
+    if (response != 0) {
+      ptp_send_control_message_string(
+          "T"); // send this message to get nqptp to create the named shm interface
 
-    // nqptp creates the named shared-memory interface only on receiving the "T"
-    // message sent just above, so with a brand-new interface name (for example a
-    // per-instance general.nqptp_shared_memory_interface_name) there is a brief
-    // window in which it does not exist yet. Retry the probe for a short time
-    // rather than giving up on the first miss -- otherwise a first start with a
-    // fresh name reports "NQPTP service not found" and, under "auto", silently
-    // falls back to classic AirPlay on port 5000. Only ENOENT ("not created yet")
-    // is retried; any other result falls through immediately.
-    uint64_t nqptp_probe_deadline = get_absolute_time_in_ns() + 500000000L; // 0.5 s
-    do {
-      response = ptp_shm_interface_open(); // look for the NQPTP service
-      if ((response == -1) && (errno == ENOENT) &&
-          (get_absolute_time_in_ns() < nqptp_probe_deadline))
-        lx_worker_usleep(50000); // 50 ms, then retry
-      else
-        break;
-    } while (1);
+      // nqptp creates the named shared-memory interface only on receiving the "T"
+      // message sent just above, so with a brand-new interface name (for example a
+      // per-instance general.nqptp_shared_memory_interface_name) there is a brief
+      // window in which it does not exist yet. Retry the probe for a short time
+      // rather than giving up on the first miss -- otherwise a first start with a
+      // fresh name reports "NQPTP service not found" and, under "auto", silently
+      // falls back to classic AirPlay on port 5000. Only ENOENT ("not created yet")
+      // is retried; any other result falls through immediately.
+      uint64_t nqptp_probe_deadline = get_absolute_time_in_ns() + 500000000L; // 0.5 s
+      do {
+        response = ptp_shm_interface_open(); // look for the NQPTP service
+        if ((response == -1) && (errno == ENOENT) &&
+            (get_absolute_time_in_ns() < nqptp_probe_deadline))
+          lx_worker_usleep(50000); // 50 ms, then retry
+        else
+          break;
+      } while (1);
+    }
 
     if ((response == -1) && (errno == ENOENT)) {
       debug(1, "NQPTP service not found.");
@@ -2151,7 +2207,7 @@ int parse_options(int argc, char **argv) {
     }
   }
 #else
-  // if we don't have AirPLay 2, the service type must be classic
+  // if we don't have AirPlay 2, the service type must be classic
   config.service_type = APST_classic;
 #endif
 
@@ -2163,7 +2219,7 @@ int parse_options(int argc, char **argv) {
   // mqtt topic was not set. As we have the service name just now, set it
   if (config.mqtt_topic == NULL) {
     int topic_length = 1 + strlen(config.service_name) + 1;
-    char *topic = malloc(topic_length + 1);
+    char *topic = xmalloc(topic_length + 1);
     snprintf(topic, topic_length, "/%s/", config.service_name);
     config.mqtt_topic = topic;
   }
@@ -2185,7 +2241,7 @@ int parse_options(int argc, char **argv) {
   if (config.piddir)
     use_this_pid_dir = config.piddir;
   if (use_this_pid_dir)
-    config.computed_piddir = strdup(use_this_pid_dir);
+    config.computed_piddir = xstrdup(use_this_pid_dir);
 #endif
   return optind + 1;
 }
@@ -2576,8 +2632,6 @@ int main(int argc, char **argv) {
   setlogmask(LOG_UPTO(LOG_DEBUG));
   openlog(NULL, 0, LOG_DAEMON);
 #endif
-  debug(1, "adding the exit function");
-  atexit(exit_function);
 
   config.service_type = APST_auto; // this may be changed by the settings...
 
@@ -2693,7 +2747,10 @@ int main(int argc, char **argv) {
   daemon_pid_file_proc = pid_file_proc;
 
 #endif
-  // parse arguments into config -- needed to locate pid_dir
+
+  // Note that parse_options has side effects,
+  // e.g. it will send "T" to NQPTP if it can't find the NQPTP shm interface.
+
   int audio_arg = parse_options(argc, argv);
   /* 将上游配置的前缀选项应用到实际日志出口。 */
   set_show_elapsed_time(config.debugger_show_elapsed_time);
@@ -2732,6 +2789,12 @@ int main(int argc, char **argv) {
     return 1;
 #endif
   }
+
+#ifdef CONFIG_SOXR
+  soxr_register_exit_handler_early(); // must come before atexit(exit_function)
+#endif
+  debug(1, "adding the exit function");
+  atexit(exit_function);
 
 #ifdef CONFIG_LIBDAEMON
   /* If we are going to daemonise, check that the daemon is not running already.*/
@@ -3200,20 +3263,21 @@ int main(int argc, char **argv) {
 #else
               uint64_t channel_index;
               for (channel_index = 0; ((channel_index < 64) && (found == 0)); channel_index++) {
-                found = ((av_get_channel_name(1 << channel_index) != NULL) &&
-                         (strcmp(channel_id, av_get_channel_name(1 << channel_index)) == 0));
+                found =
+                    ((av_get_channel_name((uint64_t)1 << channel_index) != NULL) &&
+                     (strcmp(channel_id, av_get_channel_name((uint64_t)1 << channel_index)) == 0));
               }
 #endif
             }
             if (found != 0) {
-              config.output_channel_map[i] = strdup(channel_id);
+              config.output_channel_map[i] = xstrdup(channel_id);
               debug(2, "output channel %d is \"%s\".", i, config.output_channel_map[i]);
             } else {
 
               warn("during channel mapping, \"%s\" was not recognised as a channel name -- as a "
                    "result, output channel %d will be silent.",
                    channel_id, i);
-              config.output_channel_map[i] = strdup("--");
+              config.output_channel_map[i] = xstrdup("--");
             }
             config.output_channel_map_size++;
           }
@@ -3427,7 +3491,12 @@ int main(int argc, char **argv) {
     lx_worker_defer(LX_STOP_DEFERRED, &oldState); // make this un-cancellable
     soxr_time_check_thread = malloc(sizeof(pthread_t));
     if (soxr_time_check_thread != NULL) {
-      named_pthread_create(soxr_time_check_thread, NULL, &soxr_time_check, NULL, "soxr_checker");
+      if (named_pthread_create(soxr_time_check_thread, NULL, &soxr_time_check, NULL,
+                               "soxr_checker") != 0) {
+        debug(1, "couldn't start the soxr_checker");
+        free(soxr_time_check_thread); // so nothing tries to cancel or join it
+        soxr_time_check_thread = NULL;
+      }
     } else {
       debug(1, "couldn't get memory to start the soxr_checker");
     }
@@ -3575,11 +3644,14 @@ int main(int argc, char **argv) {
 #ifdef CONFIG_CONVOLUTION
   convolver_pool_init(config.convolution_threads, 8); // 8 channels
 #endif
+
+  mdns_init(); // initialise the mdns registry
   activity_monitor_start();
   debug(4, "create an RTSP listener");
   // note: the Avahi Threaded Poll thread will be named after whatever name you use here too, so
   // you'll see two threads named "listener" or whatever...
-  named_pthread_create(&rtsp_listener_thread, NULL, &rtsp_listen_loop, NULL, "listener");
+  if (named_pthread_create(&rtsp_listener_thread, NULL, &rtsp_listen_loop, NULL, "listener") != 0)
+    die("could not create the rtsp_listen_loop thread.");
   atexit(exit_rtsp_listener);
 
   return lx_exit_wait();

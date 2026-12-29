@@ -151,7 +151,7 @@ typedef uint16_t seq_t;
 // Dolby Atmos seems to be 7P1
 typedef enum {
   SSRC_NONE = 0,
-  ALAC_44100_S16_2 = 0x0000FACE, // this is made up
+  ALAC_44100_S16_2 = 0x12000000,
   ALAC_48000_S24_2 = 0x15000000,
   AAC_44100_F24_2 = 0x16000000,
   AAC_48000_F24_2 = 0x17000000,
@@ -211,6 +211,14 @@ typedef enum {
   ast_uncompressed, // L16/44100/2
   ast_apple_lossless,
 } audio_stream_type;
+
+typedef enum {
+  connection_setup_awaiting_initialisation, // must be zero
+  connection_setup_awaiting_stream_setup,
+  connection_setup_awaiting_stream_teardown,
+  connection_classic_setup_done
+} connection_setup_state;
+
 
 typedef struct {
   int encrypted;
@@ -274,6 +282,7 @@ typedef struct {
 
 typedef struct {
   int connection_number;           // for debug ID purposes, nothing else...
+  connection_setup_state connection_state;
   int is_playing;                  // set true by player_play, set false by player_stop
   uint64_t total_frames_sent_to_play;
   uint64_t frames_played; // allowing for any delay
@@ -477,10 +486,14 @@ typedef struct {
   pthread_t *rtp_event_thread;
   pthread_t *rtp_data_thread;
   pthread_t rtp_ap2_control_thread;
+  int rtp_ap2_control_thread_started;
   pthread_t rtp_realtime_audio_thread;
   pthread_t rtp_buffered_audio_thread;
   pthread_mutex_t event_sender_mutex;
   int event_channel_fd; // zero if closed, controlled by event_sender_mutex
+#ifdef CONFIG_MRP_RELAY
+  int rc_stream_count; // the number of remote control data channels the controller has set up
+#endif
 
   int ap2_event_receiver_exited;
 
@@ -529,7 +542,19 @@ typedef struct {
   uint64_t audio_format;
   uint64_t compression;
   unsigned char *session_key; // needs to be free'd at the end
-  char *ap2_client_name;      // needs to be free'd at teardown phase 2
+  // The client's name. Only the connection's own RTSP thread changes it, using set_ap2_client_name(),
+  // and only while holding ap2_client_name_lock. Any other thread must hold the lock while reading
+  // it: use copy_ap2_client_name() or get_connection_description().
+  char *ap2_client_name; // needs to be free'd at teardown phase 2
+  pthread_mutex_t ap2_client_name_lock;
+#ifdef CONFIG_MRP_RELAY
+  int sender_supports_relay;  // 1 if the SETUP said senderSupportsRelay is true
+  volatile int ap2_record_received; // set when a RECORD (AP2) has been received on this connection
+  // what the source said about itself in its initial SETUP; used to describe it in a DEVICE_INFO
+  char *ap2_client_model;        // "model", e.g. "iPhone16,2" -- needs to be free'd
+  char *ap2_client_os_build;     // "osBuildVersion", e.g. "24B156" -- needs to be free'd
+  char *ap2_client_session_uuid; // "sessionCorrelationUUID" -- needs to be free'd
+#endif
   uint64_t type;                  // 96 (Realtime Audio), 103 (Buffered Audio), 130 (Remote Control)
   uint64_t networkTimeTimelineID; // the clock ID used by the player
   uint8_t groupContainsGroupLeader; // information coming from the SETUP

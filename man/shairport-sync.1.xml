@@ -41,6 +41,7 @@
       <opt>[-c </opt><arg>configurationfile</arg><opt> | --configfile=</opt><arg>configurationfile</arg><opt>]</opt>
       <opt>[-d | --daemon]</opt>
       <opt>[--dbus-default-message-bus=</opt><arg>bus</arg><opt>]</opt>
+      <opt>[--dbus-nametag=</opt><arg>tag</arg><opt>]</opt>
       <opt>[-E </opt><arg>command</arg><opt> | --onstop=</opt><arg>command</arg><opt>]</opt>
       <opt>[-g | --get-cover-art]</opt>
       <opt>[-j | --justDaemoniseNoPIDFile]</opt>
@@ -215,6 +216,18 @@
 	  </option>
 
 	  <option>
+		<p><opt>--dbus-nametag=</opt><arg>tag</arg></p>
+		<optdesc><p>
+		Add <arg>tag</arg> to the native D-Bus and MPRIS bus names, e.g.
+		<opt>org.gnome.ShairportSync.Kitchen</opt> and <opt>org.mpris.MediaPlayer2.ShairportSync.Kitchen</opt>.
+		Use it to give each of several instances on the same bus its own names.
+		The <arg>tag</arg> may contain only ASCII letters, digits, "_" and "-", and must not begin with a digit.
+		This overrides the <opt>dbus_nametag</opt> setting in the configuration file. This option is
+		only available if Shairport Sync is built with the D-Bus or MPRIS interface.
+		</p></optdesc>
+	  </option>
+
+	  <option>
 		<p><opt>-E </opt><arg>program</arg><opt> | --on-stop=</opt><arg>program</arg></p>
 		<optdesc><p>
 		Execute <arg>program</arg> when playback has ended. Specify the
@@ -351,7 +364,7 @@
 		<p><opt>--password=</opt><arg>secret</arg></p>
 		<optdesc><p>
 		Require the password <arg>secret</arg> to be able to connect and stream to the
-		service. (This only works for AirPlay and not for AirPlay 2.)
+		service. This works for both AirPlay and AirPlay 2.
 		</p></optdesc>
 	  </option>
 

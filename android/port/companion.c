@@ -5,6 +5,7 @@
 #include "ap2_event_receiver.h"
 #include "utilities/general_utilities.h"
 #include "common.h"
+#include "utilities/rtsp_message_utilities.h"
 #include "metadata/hub.h"
 #include "remote/remote.h"
 #include "worker.h"
@@ -233,7 +234,7 @@ static uint32_t commands(const metadata_bundle *m, int available) {
     char *data = NULL; uint64_t length = 0;
     plist_get_data_val(plist_array_get_item(m->supported_commands_plist, i), &data, &length);
     plist_t info = NULL;
-    if (data && length <= 65536) plist_from_memory(data, (uint32_t)length, &info, NULL);
+    if (data && length <= 65536) plist_from_memory(data, (uint32_t)length, &info);
     free(data);
     if (info) {
       uint64_t command = 64; uint8_t on = 1;
@@ -268,7 +269,9 @@ static plist_t snapshot(void) {
   str(p, "state", state);
   str(p, "title", m->npi.track_name); str(p, "artist", m->npi.artist_name);
   str(p, "album", m->npi.album_name);
-  const char *device = present ? conn->ap2_client_name : NULL;
+  /* 主连接锁保护连接生命周期，名称由 5.9 的专用锁保护。 */
+  char client_name[1024];
+  const char *device = present ? copy_ap2_client_name(conn, client_name, sizeof(client_name)) : NULL;
   str(p, "device", device && *device ? device : m->client_name);
   uint64_t position = 0, duration = 0;
   int valid = 0;

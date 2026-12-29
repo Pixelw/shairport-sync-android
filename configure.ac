@@ -1,7 +1,7 @@
 # Process this file with autoconf to produce a configure script.
 
 AC_PREREQ([2.50])
-AC_INIT([shairport-sync], [5.6.2], [4265913+mikebrady@users.noreply.github.com])
+AC_INIT([shairport-sync], [5.9], [4265913+mikebrady@users.noreply.github.com])
 : ${CFLAGS="-O3"}
 : ${CXXFLAGS="-O3"}
 AM_INIT_AUTOMAKE([subdir-objects])
@@ -97,6 +97,12 @@ if test "x$with_pipe" = "xyes" ; then
   AC_DEFINE([CONFIG_PIPE], 1, [Include an audio backend to output to a unix pipe.])
 fi
 AM_CONDITIONAL([USE_PIPE], [test "x$with_pipe" = "xyes" ])
+
+AC_ARG_WITH([blockaudio],[AS_HELP_STRING([--with-blockaudio],[build the blockaudio backend, which writes timed blocks of audio to a unix pipe])])
+if test "x$with_blockaudio" = "xyes" ; then
+  AC_DEFINE([CONFIG_BLOCKAUDIO], 1, [Include an audio backend to output timed blocks of audio to a unix pipe.])
+fi
+AM_CONDITIONAL([USE_BLOCKAUDIO], [test "x$with_blockaudio" = "xyes" ])
 
 # Check to see if we should include the System V initscript
 
@@ -496,6 +502,18 @@ if test "x$with_airplay_2" = "xyes" ; then
   systemd_wants_args="${systemd_wants_args}${systemd_wants_args:+ }nqptp.service"
 fi
 AM_CONDITIONAL([USE_AIRPLAY_2], [test "x$with_airplay_2" = "xyes"])
+
+# Look for the MediaRemote relay flag. This must come after the AirPlay 2 flag is processed.
+# The relay is included by default with AirPlay 2; use --without-mrp-relay to leave it out.
+AC_ARG_WITH(mrp-relay, [AS_HELP_STRING([--without-mrp-relay],[leave out the MediaRemote relay, which lets iPhones, iPads and Macs show now-playing information and controls for Shairport Sync (AirPlay 2 only; included by default with AirPlay 2)])])
+if test "x$with_airplay_2" = "xyes" && test "x$with_mrp_relay" = "x" ; then
+  with_mrp_relay=yes
+fi
+if test "x$with_mrp_relay" = "xyes" ; then
+  AS_IF([test "x$with_airplay_2" != "xyes"], [AC_MSG_ERROR([--with-mrp-relay requires --with-airplay-2.])])
+  AC_DEFINE([CONFIG_MRP_RELAY], 1, [Include the MediaRemote relay.])
+fi
+AM_CONDITIONAL([USE_MRP_RELAY], [test "x$with_mrp_relay" = "xyes"])
 
 # Look for ffmpeg flag
 

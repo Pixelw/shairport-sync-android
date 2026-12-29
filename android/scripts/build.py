@@ -82,11 +82,18 @@ def main():
         flags = ['--host=arm-linux-androideabi', '--build='+build_triplet(), '--prefix=/data/local/tmp/lx04-ap2']
         config_env = env.copy()
         if project == 'shairport-sync':
-            flags += ['--with-os=android', '--with-android-companion', '--with-airplay-2', '--with-ssl=openssl', '--with-dns_sd', '--without-configfiles', '--without-create-user-group']
+            flags += ['--with-os=android', '--with-android-companion', '--with-airplay-2', '--with-mrp-relay', '--with-ssl=openssl', '--with-dns_sd', '--without-configfiles', '--without-create-user-group']
             config_env['LIBS'] += ' -laaudio -lgpg-error'
         with (logs / (project+'.log')).open('w') as log:
             for command in (['autoreconf', '-fi'], ['sh', 'configure']+flags, ['make', '-j6']):
                 run(command, log, source, config_env)
+        if project == 'shairport-sync':
+            # 上游 AirPlay 2 默认开启中继，防止配置参数失效后静默改变接收端行为。
+            defines = set((source / 'config.h').read_text().splitlines())
+            required = {'#define CONFIG_AIRPLAY_2 1', '#define CONFIG_ANDROID_COMPANION 1',
+                        '#define CONFIG_DNS_SD 1', '#define CONFIG_MRP_RELAY 1'}
+            if not required <= defines:
+                raise RuntimeError(f'Unexpected SPS configuration, missing {required - defines}')
         shutil.copy2(source/project, output/project)
         artifacts[project] = audit(output/project, ndk, tool)
     # 配置检查器仅链接 libconfig，不加载音频或网络后端。

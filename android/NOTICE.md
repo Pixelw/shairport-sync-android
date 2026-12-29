@@ -4,7 +4,7 @@ This fork integrates the Android ARMv7/API27 port directly into Shairport Sync.
 Original source copyright and license headers are retained. `../COPYING` refers
 to the individual upstream source licenses; `../LICENSES/` is retained.
 
-- Shairport Sync 5.6.2: upstream commit `0a34fbda83724cc06266aadcf7c88acc8fef4e7d`.
+- Shairport Sync 5.9: upstream commit `43e54632377e80e9486aa09a9cadcc057bf50c3e`.
 - NQPTP 1.2.9: upstream commit `ab8fb67483411640fd7f1e193889482f2421c37c`.
   The bundled source is in `nqptp/`, including its GPL version 2 license.
   Both copies of `nqptp-shm-structures.h` retain their original GPL version 2

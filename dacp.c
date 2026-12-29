@@ -29,6 +29,7 @@
 
 #include "dacp.h"
 #include "common.h"
+#include "utilities/rtsp_message_utilities.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -95,24 +96,28 @@ void *response_realloc(__attribute__((unused)) void *opaque, void *ptr, int size
 }
 
 void response_body(void *opaque, const char *data, int size) {
-  struct HttpResponse *response = (struct HttpResponse *)opaque;
+  if (size >= 0) {
+    size_t sized_size = size; // what can I tell ya...
+    struct HttpResponse *response = (struct HttpResponse *)opaque;
 
-  ssize_t space_available = response->malloced_size - response->size;
-  if (space_available < size) {
-    // debug(1,"Getting more space for the response -- need %d bytes but only %ld bytes left.\n",
-    // size,
-    //       size - space_available);
-    ssize_t size_requested = size - space_available + response->malloced_size + 16384;
-    void *t = realloc(response->body, size_requested);
-    response->malloced_size = size_requested;
-    if (t)
-      response->body = t;
-    else {
-      die("dacp: can't allocate any more space for parser.");
+    size_t space_available = response->malloced_size - response->size;
+    if (space_available < sized_size) {
+      // debug(1,"Getting more space for the response -- need %d bytes but only %ld bytes left.\n",
+      // size, size - space_available);
+      size_t size_requested = sized_size - space_available + response->malloced_size + 16384; // must be positive
+      void *t = realloc(response->body, size_requested);
+      response->malloced_size = size_requested;
+      if (t)
+        response->body = t;
+      else {
+        die("dacp: can't allocate any more space for parser -- %zu bytes requested.", size_requested);
+      }
     }
+    memcpy(response->body + response->size, data, sized_size);
+    response->size += sized_size;
+  } else {
+    die("dacp: response body -- negative value for \"size\" %d.", size);
   }
-  memcpy(response->body + response->size, data, size);
-  response->size += size;
 }
 
 static void
@@ -302,7 +307,7 @@ int dacp_send_command(const char *command, char **body, size_t *bodysize) {
 
             } else {
 
-              response.body = malloc(2048); // it can resize this if necessary
+              response.body = xmalloc(2048); // it can resize this if necessary
               response.malloced_size = 2048;
               pthread_cleanup_push(malloc_cleanup, &response.body);
 
@@ -441,8 +446,8 @@ void set_dacp_server_information(rtsp_conn_info *conn) {
     dacp_server.connection_family = conn->connection_ip_family;
     dacp_server.scope_id = conn->self_scope_id;
     strncpy(dacp_server.ip_string, conn->client_ip_string, INET6_ADDRSTRLEN);
-    debug(2, "set_dacp_server_information set IP to \"%s\" and DACP id to \"%s\".",
-          dacp_server.ip_string, dacp_server.dacp_id);
+    debug_conn(2, conn, "set_dacp_server_information set IP to \"%s\" and DACP id to \"%s\".",
+               dacp_server.ip_string, dacp_server.dacp_id);
 
     /*
 
@@ -463,8 +468,8 @@ void set_dacp_server_information(rtsp_conn_info *conn) {
         (strncmp(metadata_store.client_ip, conn->client_ip_string, INET6_ADDRSTRLEN) != 0)) {
       if (metadata_store.client_ip)
         free(metadata_store.client_ip);
-      metadata_store.client_ip = strndup(conn->client_ip_string, INET6_ADDRSTRLEN);
-      debug(3, "MH Client IP set to: \"%s\"", metadata_store.client_ip);
+      metadata_store.client_ip = xstrndup(conn->client_ip_string, INET6_ADDRSTRLEN);
+      debug_conn(3, conn, "MH Client IP set to: \"%s\"", metadata_store.client_ip);
       ch = 1;
     }
     metadata_hub_modify_epilog(ch);
@@ -482,12 +487,13 @@ void set_dacp_server_information(rtsp_conn_info *conn) {
     free(dacp_server.active_remote_id);
   if (conn->dacp_active_remote)
     dacp_server.active_remote_id =
-        strdup(conn->dacp_active_remote); // even if the dacp_id remains the same,
-                                          // the active remote will change.
+        xstrdup(conn->dacp_active_remote); // even if the dacp_id remains the same,
+                                           // the active remote will change.
   else
     dacp_server.active_remote_id = NULL;
 
-  debug(3, "set_dacp_server_information set active-remote id to %s.", dacp_server.active_remote_id);
+  debug_conn(3, conn, "set_dacp_server_information set active-remote id to %s.",
+             dacp_server.active_remote_id);
   pthread_cond_signal(&dacp_server_information_cv);
   pthread_mutex_unlock(&dacp_server_information_lock);
 }
@@ -609,7 +615,9 @@ void *dacp_monitor_thread_code(__attribute__((unused)) void *na) {
       // scan_index++;
       // debug(1,"DACP Scan Result: %d.", result);
 
-      if ((result == 200) || (result == 400)) {
+      // 204 (No Content): a DACP server that takes commands but doesn't return
+      // the volume. It's there, as with 400, just not advanced.
+      if ((result == 200) || (result == 400) || (result == 204)) {
         bad_result_count = 0;
       } else {
         if (bad_result_count < config.scan_max_bad_response_count) // limit to some reasonable value
@@ -631,7 +639,7 @@ void *dacp_monitor_thread_code(__attribute__((unused)) void *na) {
         dacp_server_status_now = 1;
         if (result == 200)
           advanced_dacp_server_status_now = 1;
-        else if (result == 400)
+        else if ((result == 400) || (result == 204))
           advanced_dacp_server_status_now = 0;
       } else if (bad_result_count ==
                  config.scan_max_bad_response_count) { // if a sequence of bad return codes occurs,
@@ -1029,7 +1037,8 @@ void dacp_monitor_start() {
 
   memset(&dacp_server, 0, sizeof(dacp_server_record));
 
-  named_pthread_create(&dacp_monitor_thread, NULL, dacp_monitor_thread_code, NULL, "dacp");
+  if (named_pthread_create(&dacp_monitor_thread, NULL, dacp_monitor_thread_code, NULL, "dacp") != 0)
+    die("could not create the dacp_monitor_thread_code thread.");
   dacp_monitor_initialised = 1;
 }
 

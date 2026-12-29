@@ -55,6 +55,9 @@ extern audio_output audio_dummy;
 #ifdef CONFIG_PIPE
 extern audio_output audio_pipe;
 #endif
+#ifdef CONFIG_BLOCKAUDIO
+extern audio_output audio_blockaudio;
+#endif
 #ifdef CONFIG_STDOUT
 extern audio_output audio_stdout;
 #endif
@@ -82,6 +85,9 @@ static audio_output *outputs[] = {
 #endif
 #ifdef CONFIG_PIPE
     &audio_pipe,
+#endif
+#ifdef CONFIG_BLOCKAUDIO
+    &audio_blockaudio,
 #endif
 #ifdef CONFIG_STDOUT
     &audio_stdout,
@@ -455,10 +461,10 @@ uint32_t get_channel_settings(const char *stanza_name, const char *setting_name)
 
             if ((channel_counts[i] >= 1) && (channel_counts[i] <= SPS_GREATEST_CHANNEL_COUNT)) {
 #ifdef CONFIG_FFMPEG
-              channel_set |= (1 << channel_counts[i]);
+              channel_set |= (1u << channel_counts[i]);
 #else
-              if (((1 << channel_counts[i]) & SPS_CHANNNEL_NON_FFMPEG_SET) != 0) {
-                channel_set |= (1 << channel_counts[i]);
+              if (((1u << channel_counts[i]) & SPS_CHANNNEL_NON_FFMPEG_SET) != 0) {
+                channel_set |= (1u << channel_counts[i]);
               } else {
                 warn("in the \"%s\" setting in the \"%s\" section of the configuration file, "
                      "the channel count selected -- %d -- can not be used because Shairport Sync "
@@ -488,11 +494,11 @@ uint32_t get_channel_settings(const char *stanza_name, const char *setting_name)
   unsigned int c;
   uint32_t t_channel_set = channel_set;
   for (c = 0; c <= SPS_GREATEST_CHANNEL_COUNT; c++) {
-    if ((t_channel_set & (1U << c)) != 0) {
+    if ((t_channel_set & (1u << c)) != 0) {
       snprintf(numbuf, sizeof(numbuf) - 1, "%u", c);
       snprintf(p, sizeof(buf) - (p - buf) - 1, "%s", numbuf);
       p = p + strlen(numbuf);
-      t_channel_set -= (1U << c);
+      t_channel_set -= (1u << c);
       if (t_channel_set != 0) {
         snprintf(p, sizeof(buf) - (p - buf) - 1, ", ");
         p = p + strlen(", ");
@@ -517,7 +523,7 @@ sps_format_t check_configuration_with_formats(
   sps_format_t response = SPS_FORMAT_UNKNOWN; // this is encoded as zero
 
   // first, check that the channels are permissible...
-  if ((config.channel_set & (1 << channels)) != 0) {
+  if ((config.channel_set & (1u << channels)) != 0) {
     // now check the rate...
     sps_rate_t r = SPS_RATE_LOWEST;
     int rate_is_permissible = 0;

@@ -96,7 +96,7 @@ int update_string_record_with_data(char **str, const char *data, size_t length) 
     if ((data == NULL) || (length == 0))
       *str = NULL;
     else
-      *str = strndup(data, length);
+      *str = xstrndup(data, length);
   }
   return changed;
 }
@@ -182,7 +182,7 @@ void _metadata_hub_modify_prolog(const char *filename, const int linenumber) {
     if (last_metadata_hub_modify_prolog_file) {
       free(last_metadata_hub_modify_prolog_file);
     }
-    last_metadata_hub_modify_prolog_file = strdup(filename);
+    last_metadata_hub_modify_prolog_file = xstrdup(filename);
     last_metadata_hub_modify_prolog_line = linenumber;
     // debug(3, "Metadata_hub write lock acquired.");
   }
@@ -195,7 +195,7 @@ void _metadata_hub_modify_epilog(int modified, const char *filename, const int l
       metadata_store.dacp_server_active; // set the scanner_has_been_active now.
 #endif
   if (modified) {
-    debug(2, "run metadata watchers");
+    debug(3, "run metadata watchers");
     run_metadata_watchers();
   }
 
@@ -708,6 +708,11 @@ void metadata_hub_process_metadata(uint32_t type, uint32_t code, char *data, uin
         changed = 1;
         debug(3, "MH Server IP set to: \"%s\"", metadata_store.server_ip);
       }
+      break;
+    case 'rfsh':
+      // no data has changed: this just asks for the watchers to be run, so that a watcher that
+      // has been added since the last change can catch up with the present state
+      changed = 1;
       break;
     case 'abeg':
       changed = (metadata_store.active_state != AM_ACTIVE);

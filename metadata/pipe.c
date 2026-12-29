@@ -48,7 +48,7 @@ void metadata_process(uint32_t type, uint32_t code, char *data, uint32_t length)
   snprintf(thestring, 1024, "<item><type>%x</type><code>%x</code><length>%u</length>", type, code,
            length);
   // ret = non_blocking_write(fd, thestring, strlen(thestring));
-  ret = lx_worker_write(fd, thestring, strlen(thestring));
+  ret = write_all(fd, thestring, strlen(thestring));
   if (ret < 0) {
     // debug(1,"metadata_process error %d exit 1",ret);
     return;
@@ -56,7 +56,7 @@ void metadata_process(uint32_t type, uint32_t code, char *data, uint32_t length)
   if ((data != NULL) && (length > 0)) {
     snprintf(thestring, 1024, "\n<data encoding=\"base64\">\n");
     // ret = non_blocking_write(fd, thestring, strlen(thestring));
-    ret = lx_worker_write(fd, thestring, strlen(thestring));
+    ret = write_all(fd, thestring, strlen(thestring));
     if (ret < 0) {
       // debug(1,"metadata_process error %d exit 2",ret);
       return;
@@ -80,7 +80,7 @@ void metadata_process(uint32_t type, uint32_t code, char *data, uint32_t length)
       // debug(1,"Remaining count: %d ret: %d, outbuf_size:
       // %d.",remaining_count,ret,outbuf_size);
       // ret = non_blocking_write(fd, outbuf, outbuf_size);
-      ret = lx_worker_write(fd, outbuf, outbuf_size);
+      ret = write_all(fd, outbuf, outbuf_size);
       if (ret < 0) {
         // debug(1,"metadata_process error %d exit 3",ret);
         return;
@@ -90,7 +90,7 @@ void metadata_process(uint32_t type, uint32_t code, char *data, uint32_t length)
     }
     snprintf(thestring, 1024, "</data>");
     // ret = non_blocking_write(fd, thestring, strlen(thestring));
-    ret = lx_worker_write(fd, thestring, strlen(thestring));
+    ret = write_all(fd, thestring, strlen(thestring));
     if (ret < 0) {
       // debug(1,"metadata_process error %d exit 4",ret);
       return;
@@ -98,7 +98,7 @@ void metadata_process(uint32_t type, uint32_t code, char *data, uint32_t length)
   }
   snprintf(thestring, 1024, "</item>\n");
   // ret = non_blocking_write(fd, thestring, strlen(thestring));
-  ret = lx_worker_write(fd, thestring, strlen(thestring));
+  ret = write_all(fd, thestring, strlen(thestring));
   if (ret < 0) {
     // debug(1,"metadata_process error %d exit 5",ret);
     return;
@@ -137,7 +137,7 @@ void *metadata_thread_function(__attribute__((unused)) void *ignore) {
 void metadata_pipe_queue_init() {
   // create the metadata pipe, if necessary
   size_t pl = strlen(config.metadata_pipename) + 1;
-  char *path = malloc(pl + 1);
+  char *path = xmalloc(pl + 1);
   snprintf(path, pl + 1, "%s", config.metadata_pipename);
   mode_t oldumask = umask(000);
   if (mkfifo(path, 0666) && errno != EEXIST)

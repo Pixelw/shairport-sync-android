@@ -118,13 +118,13 @@ void metadata_hub_handle_command_plist(rtsp_conn_info *conn, const plist_t comma
                   plist_t npi_params = plist_dict_get_item(command_params, "params");
 
                   if (merge_policy_is_replace != 0) {
-                    debug(4, "replace metadata");
+                    debug_conn(4, conn, "replace metadata");
                     if (metadata_store.npi.npi_plist != NULL) {
                       plist_free(metadata_store.npi.npi_plist);
                     }
                     metadata_store.npi.npi_plist = plist_copy(npi_params);
                   } else {
-                    debug(4, "merging metadata");
+                    debug_conn(4, conn, "merging metadata");
                     plist_merge(metadata_store.npi.npi_plist, npi_params);
                   }
 
@@ -391,7 +391,7 @@ void metadata_hub_handle_command_plist(rtsp_conn_info *conn, const plist_t comma
                             elapsed_time_item,
                             &elapsed_time_real); // we should have a figure for elapsed time
                         if (elapsed_time_real < 0) {
-                          debug(4, "negative prior elapsed time -- ignored.");
+                          debug_conn(4, conn, "negative prior elapsed time -- ignored.");
                         } else {
                           elapsedTime += (int64_t)(elapsed_time_real * 1E9);
                         }
@@ -438,7 +438,7 @@ void metadata_hub_handle_command_plist(rtsp_conn_info *conn, const plist_t comma
                   char *buff = NULL;
                   uint64_t length = 0;
                   plist_get_data_val(the_item, &buff, &length);
-                  debug(4, "Item %d, length: %" PRId64 " bytes", item_number, length);
+                  debug_conn(4, conn, "Item %d, length: %" PRId64 " bytes", item_number, length);
                   if ((buff != NULL) && (length >= strlen("bplist00")) &&
                       (strstr(buff, "bplist00") == buff)) {
                     // debug(1,"Contains a plist.");
@@ -468,7 +468,8 @@ void metadata_hub_handle_command_plist(rtsp_conn_info *conn, const plist_t comma
                             metadata_store.repeat_status = RS_ALL;
                             break;
                           default:
-                            debug(1, "unrecognised repeat mode: %" PRIu64 ".", repeat_mode);
+                            debug_conn(1, conn, "unrecognised repeat mode: %" PRIu64 ".",
+                                       repeat_mode);
                           }
                         }
 
@@ -489,21 +490,22 @@ void metadata_hub_handle_command_plist(rtsp_conn_info *conn, const plist_t comma
                             metadata_store.shuffle_status = SS_ON;
                             break;
                           default:
-                            debug(1, "unrecognised shuffle mode: %" PRIu64 ".", shuffle_mode);
+                            debug_conn(1, conn, "unrecognised shuffle mode: %" PRIu64 ".",
+                                       shuffle_mode);
                           }
                         }
 
                         char *printable_plist = plist_as_xml_text(commandInfoOptionsDict);
                         if (printable_plist) {
-                          debug(2, "\n--\n%s\n--", printable_plist);
+                          debug_conn(3, conn, "\n--\n%s\n--", printable_plist);
                           free(printable_plist);
                         } else {
-                          debug(1, "Can't print the plist!");
+                          debug_conn(1, conn, "Can't print the plist!");
                         }
                       }
                       plist_free(subsidiary_plist);
                     } else {
-                      debug(1, "Can't access the plist!");
+                      debug_conn(1, conn, "Can't access the plist!");
                     }
                   }
                   if (buff != NULL)
@@ -512,14 +514,15 @@ void metadata_hub_handle_command_plist(rtsp_conn_info *conn, const plist_t comma
               }
               metadata_hub_modify_epilog(metadata_changed);
             } else {
-              debug(1, "POST /command updateMRSupportedCommands has no "
-                       "mrSupportedCommandsFromSender item.");
+              debug_conn(1, conn,
+                         "POST /command updateMRSupportedCommands has no "
+                         "mrSupportedCommandsFromSender item.");
             }
           } else {
-            debug(1, "POST /command updateMRSupportedCommands has no params dict.");
+            debug_conn(1, conn, "POST /command updateMRSupportedCommands has no params dict.");
           }
         } else if (strcmp(command_type_string, "updateMRPlaybackState") == 0) {
-          debug(1, "updateMRPlaybackState");
+          debug_conn(1, conn, "updateMRPlaybackState");
           plist_t item = plist_dict_get_item(command_dict, "params");
           if (item != NULL) {
             // the item should be a dict
@@ -527,30 +530,41 @@ void metadata_hub_handle_command_plist(rtsp_conn_info *conn, const plist_t comma
             if (playback_state_item != NULL) {
               uint64_t playback_state = 0;
               plist_get_uint_val(playback_state_item, &playback_state);
+              play_status_type new_play_status = PS_NOT_AVAILABLE;
+              int recognised = 1;
               switch (playback_state) {
               case 1:
-                metadata_store.play_status = PS_PLAYING;
+                new_play_status = PS_PLAYING;
                 break;
               case 2:
-                metadata_store.play_status = PS_PAUSED;
+                new_play_status = PS_PAUSED;
                 break;
               case 3:
-                metadata_store.play_status = PS_STOPPED;
+                new_play_status = PS_STOPPED;
                 break;
               case 4:
-                metadata_store.play_status = PS_NOT_AVAILABLE;
+                new_play_status = PS_NOT_AVAILABLE;
                 break;
               default:
-                debug(1, "unrecognised new play status: %" PRIu64 ".", playback_state);
+                recognised = 0;
+                debug_conn(1, conn, "unrecognised new play status: %" PRIu64 ".", playback_state);
+              }
+              if (recognised) {
+                // take the hub write lock, and run the watchers if the status has changed
+                metadata_hub_modify_prolog();
+                int play_status_changed = (metadata_store.play_status != new_play_status);
+                metadata_store.play_status = new_play_status;
+                metadata_hub_modify_epilog(play_status_changed);
               }
             } else {
-              debug(1, "POST /command updateMRPlaybackState has no mrPlaybackState item.");
+              debug_conn(1, conn,
+                         "POST /command updateMRPlaybackState has no mrPlaybackState item.");
             }
           } else {
-            debug(1, "POST /command updateMRPlaybackState has no params dict.");
+            debug_conn(1, conn, "POST /command updateMRPlaybackState has no params dict.");
           }
         } else {
-          debug(1, "Unrecognised plist info!");
+          debug_conn(1, conn, "Unrecognised plist info!");
         }
         free(command_type_string);
       }

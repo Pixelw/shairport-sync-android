@@ -1,12 +1,12 @@
 {
   "shairport-sync": {
     "url": "https://github.com/mikebrady/shairport-sync.git",
-    "commit": "0a34fbda83724cc06266aadcf7c88acc8fef4e7d",
+    "commit": "43e54632377e80e9486aa09a9cadcc057bf50c3e",
     "archive": {
-      "url": "https://codeload.github.com/mikebrady/shairport-sync/tar.gz/0a34fbda83724cc06266aadcf7c88acc8fef4e7d",
-      "file": "shairport-sync-0a34fbda83724cc06266aadcf7c88acc8fef4e7d.tar.gz",
-      "bytes": 722577,
-      "sha256": "3e5a58aba5a751ed8c33ebd73228218105f0afe26da382cd76fd93fbf21f83f4"
+      "url": "https://codeload.github.com/mikebrady/shairport-sync/tar.gz/43e54632377e80e9486aa09a9cadcc057bf50c3e",
+      "file": "shairport-sync-43e54632377e80e9486aa09a9cadcc057bf50c3e.tar.gz",
+      "bytes": 772583,
+      "sha256": "0953f210e3e848a920ca5702a534df766574471c3112b3851f7ccb98d6d5f93d"
     }
   },
   "nqptp": {
