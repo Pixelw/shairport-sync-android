@@ -296,6 +296,7 @@ int main(int argc, char **argv) {
   // now, get down to business
   if (sockets_open_stuff.sockets_open > 0) {
 
+    lx_notify_ready();
     while (!lx_stop_requested) {
       fd_set readSockSet;
       struct timeval timeout;

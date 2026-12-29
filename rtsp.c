@@ -79,6 +79,7 @@
 
 #include "mdns/mdns_services.h"
 #include "common.h"
+#include "lx_log.h"
 #include "player.h"
 #include "rtp.h"
 #include "rtsp.h"
@@ -4778,6 +4779,7 @@ void *rtsp_listen_loop(__attribute((unused)) void *arg) {
 
     mdns_register();
     mdns_update_service_records(NULL);
+    lx_notify_ready();
 
     lx_worker_defer(oldState, NULL);
     int acceptfd;

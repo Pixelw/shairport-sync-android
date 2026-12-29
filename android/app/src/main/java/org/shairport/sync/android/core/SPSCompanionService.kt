@@ -66,7 +66,6 @@ class SPSCompanionService : Service(), CompanionConnection.Listener {
                 pendingId = 0; message = "发送端未确认操作"
             }
             notifyObservers()
-            main.postDelayed(this, 250)
         }
     }
 
@@ -98,7 +97,7 @@ class SPSCompanionService : Service(), CompanionConnection.Listener {
         connection.start()
         systemVolume = SystemVolumeEndpoint(this, getSystemService(AudioManager::class.java))
         systemVolume.start()
-        main.post(ticker)
+        scheduleTick()
     }
 
     /** 请求系统在资源允许时重建服务；不承诺强行停止后的恢复。 */
@@ -137,12 +136,26 @@ class SPSCompanionService : Service(), CompanionConnection.Listener {
         lastSaved = SystemClock.elapsedRealtime()
     }
 
-    private fun notifyObservers() { ArrayList(observers).forEach { it.changed() } }
+    private fun scheduleTick() {
+        main.removeCallbacks(ticker)
+        if (destroyed) return
+        val now = SystemClock.elapsedRealtime()
+        var next = Long.MAX_VALUE
+        if (observers.isNotEmpty() && connected && state?.state == "playing") next = now + 250
+        if (lifecycle.deadline != 0L) next = minOf(next, lifecycle.deadline)
+        if (pendingId != 0L) next = minOf(next, pendingUntil)
+        if (next != Long.MAX_VALUE) main.postDelayed(ticker, (next - now).coerceAtLeast(0))
+    }
+
+    private fun notifyObservers() {
+        if (observers.isNotEmpty()) ArrayList(observers).forEach { it.changed() }
+        scheduleTick()
+    }
 
     /** 订阅主线程快照并立即通知一次。 */
-    internal fun observe(observer: Observer) { observers.add(observer); observer.changed() }
+    internal fun observe(observer: Observer) { observers.add(observer); observer.changed(); scheduleTick() }
     /** 移除页面快照订阅。 */
-    internal fun unobserve(observer: Observer) { observers.remove(observer) }
+    internal fun unobserve(observer: Observer) { observers.remove(observer); scheduleTick() }
     /** 返回当前播放快照，尚未收到数据时为空。 */
     internal fun playback(): PlaybackState? = state
     /** 返回当前已解码封面。 */
@@ -196,7 +209,6 @@ class SPSCompanionService : Service(), CompanionConnection.Listener {
 
     /** IO 线程收到快照后，仅在主线程更新会话与界面。 */
     override fun state(state: JSONObject) {
-        getSharedPreferences("manager", 0).edit { putLong("bridgeAt", SystemClock.elapsedRealtime()) }
         main.post {
             if (destroyed) return@post
             val next = stabilizeMetadata(state, SystemClock.elapsedRealtime())
@@ -260,7 +272,6 @@ class SPSCompanionService : Service(), CompanionConnection.Listener {
 
     /** 通信中断只影响显示与控制，沿用已有退出截止时间。 */
     override fun disconnected() {
-        getSharedPreferences("manager", 0).edit { putLong("bridgeAt", 0) }
         main.post {
             if (destroyed) return@post
             val current = state

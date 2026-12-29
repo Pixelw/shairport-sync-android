@@ -15,6 +15,8 @@ typedef enum {
 
 /* 在线程启动前选择日志目标并移除 --log-output= 参数；失败返回 -1。 */
 int lx_log_init(const char *tag, int *argc, char **argv);
+/* 受管理启动时通知父进程初始化完成，独立运行不操作描述符。 */
+void lx_notify_ready(void);
 /* 输出已格式化文本，保留 errno；不将文本解释为格式字符串。 */
 void lx_log_write(lx_log_level level, const char *message);
 /* 格式化后输出一条日志；最多保留 4095 字节，保留 errno。 */

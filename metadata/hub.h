@@ -109,6 +109,9 @@ typedef struct metadata_bundle {
   double airplay_volume;
 #ifdef CONFIG_AIRPLAY_2
   plist_t supported_commands_plist;
+#ifdef CONFIG_ANDROID_COMPANION
+  uint32_t companion_commands; // 在元数据写锁内更新的播放控制位掩码。
+#endif
 #endif
   uint32_t head_rtp_timestamp; // the timestamp of the frame at the head of the output queue
   metadata_npi_bundle npi;

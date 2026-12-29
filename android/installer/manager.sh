@@ -72,6 +72,22 @@ stop_service() {
   fi
   rm -f "$R/state/supervisor.pid"
 }
+# 每次启动使用全新的就绪标记，子进程在初始化完成后写入。
+wait_ready() {
+  # 安装失败恢复旧包时，旧程序没有通知接口，沿用该版本的启动等待。
+  if ! grep -q 'SPS_READY_FD=3' "$V/manager.sh"; then
+    if [ "$1" = nqptp ]; then sleep 1; else sleep 2; fi
+    kill -0 "$2" 2>/dev/null
+    return $?
+  fi
+  i=0
+  while [ ! -s "$I/$1.ready" ]; do
+    kill -0 "$2" 2>/dev/null || return 1
+    i=$((i+1)); [ "$i" -le "$3" ] || return 1
+    sleep 0.1
+  done
+  [ "$(cat "$I/$1.ready")" = R ] && kill -0 "$2" 2>/dev/null
+}
 launch_pair() {
   V=$(readlink -f "$R/current")
   case "$V" in "$R"/versions/*) ;; *) echo 'invalid current version'; return 1;; esac
@@ -89,19 +105,22 @@ launch_pair() {
   fi
   chmod 700 "$I" || return 1
   setprop ctl.start mdnsd
-  "$V/nqptp" --log-output=stderr --reset-ipc >> "$R/logs/nqptp.log" 2>&1 & np=$!
-  sleep 1
-  kill -0 "$np" 2>/dev/null || { echo 'NQPTP startup failed; inspect logs'; return 1; }
-  record nqptp "$np"
-  # owner.lock 为 NQPTP 完成单写者初始化的证据；空闲时 SMI 在首个 T 创建。
-  [ -f "$I/owner.lock" ] || { terminate nqptp; return 1; }
-  if [ -n "$SPS_LITERAL_NAME" ]; then
-    "$V/shairport-sync" --log-output=stderr -c "$R/config/shairport-sync.conf" --name "$SPS_LITERAL_NAME" >> "$R/logs/sps.log" 2>&1 &
-  else
-    "$V/shairport-sync" --log-output=stderr -c "$R/config/shairport-sync.conf" >> "$R/logs/sps.log" 2>&1 &
+  rm -f "$I/nqptp.ready" "$I/sps.ready"
+  SPS_READY_FD=3 "$V/nqptp" --log-output=stderr --reset-ipc 3>"$I/nqptp.ready" >> "$R/logs/nqptp.log" 2>&1 & np=$!
+  if ! wait_ready nqptp "$np" 25; then
+    if kill -0 "$np" 2>/dev/null; then record nqptp "$np"; terminate nqptp || return 1; fi
+    echo 'NQPTP startup failed; inspect logs'; return 1
   fi
-  ap=$!; sleep 2
-  if ! kill -0 "$ap" 2>/dev/null; then terminate nqptp; echo 'SPS startup failed; inspect logs'; return 1; fi
+  record nqptp "$np"
+  if [ -n "$SPS_LITERAL_NAME" ]; then
+    SPS_READY_FD=3 "$V/shairport-sync" 3>"$I/sps.ready" --log-output=stderr -c "$R/config/shairport-sync.conf" --name "$SPS_LITERAL_NAME" >> "$R/logs/sps.log" 2>&1 &
+  else
+    SPS_READY_FD=3 "$V/shairport-sync" 3>"$I/sps.ready" --log-output=stderr -c "$R/config/shairport-sync.conf" >> "$R/logs/sps.log" 2>&1 &
+  fi
+  ap=$!
+  if ! wait_ready sps "$ap" 40; then
+    if kill -0 "$ap" 2>/dev/null; then record sps "$ap"; terminate sps || return 1; fi
+    terminate nqptp; echo 'SPS startup failed; inspect logs'; return 1; fi
   record sps "$ap"
   # 桥接监听是独立启动健康指标，真实投放另行验收。
   inode=$(awk '$2 == "0100007F:4D08" && $4 == "0A" {print $10}' /proc/net/tcp)
@@ -110,7 +129,9 @@ launch_pair() {
     [ "$(readlink "$fd" 2>/dev/null)" != "socket:[$inode]" ] || owned=yes
   done
   [ "$owned" = yes ] || { terminate sps; terminate nqptp; echo 'SPS bridge listener unavailable or port occupied'; return 1; }
-  cp "$R/config/shairport-sync.conf" "$R/backup/last-good.conf"
+  cp "$R/config/shairport-sync.conf" "$R/backup/last-good.next" || return 1
+  mv "$R/backup/last-good.next" "$R/backup/last-good.conf" || return 1
+  cut -d. -f1 /proc/uptime > "$R/state/healthy-since"
   "$BB" sha256sum "$R/config/shairport-sync.conf" | awk '{print $1}' > "$R/state/applied-config"
   cp "$R/config/name" "$R/state/applied-name" 2>/dev/null || : > "$R/state/applied-name"
 }
@@ -122,7 +143,7 @@ start_service() {
   stop_service || return 1
   echo 0 > "$R/state/retries"
   echo running > "$R/state/desired"
-  if ! launch_pair; then echo stopped > "$R/state/desired"; return 1; fi
+  if ! launch_pair; then stop_service || return 1; return 1; fi
   # 独立于 APK 和 su 控制会话，不继承操作锁。
   "$BB" nohup /system/bin/sh "$R/current/manager.sh" supervise >/dev/null 2>&1 < /dev/null &
 }
@@ -150,7 +171,7 @@ if [ "$operation" = supervise ]; then
   failures=0
   while [ "$(cat "$R/state/desired" 2>/dev/null)" = running ]; do
     sleep 5
-    /system/bin/sh "$R/current/manager.sh" tick || failures=$((failures+1))
+    if /system/bin/sh "$R/current/manager.sh" tick; then failures=0; else failures=$((failures+1)); fi
     [ "$failures" -lt 4 ] || break
     sleep "$failures"
   done
@@ -211,7 +232,20 @@ case "$operation" in
     ;;
   start) start_service;;
   stop) stop_service;;
-  restart) stop_service; start_service;;
+  restart)
+    stop_service
+    if ! start_service; then
+      good="$R/backup/last-good.conf"
+      if [ -f "$good" ] && [ "$("$BB" sha256sum "$good" | awk '{print $1}')" = "$(cat "$R/state/applied-config")" ] &&
+          ! cmp -s "$good" "$R/config/shairport-sync.conf"; then
+        cp "$good" "$R/config/conf.next"
+        mv "$R/config/conf.next" "$R/config/shairport-sync.conf"
+        start_service || { echo 'configuration rollback failed'; exit 1; }
+        echo 'apply failed; previous configuration restored'
+      fi
+      exit 1
+    fi
+    ;;
   tick)
     [ "$(cat "$R/state/desired" 2>/dev/null)" = running ] || exit 0
     if ! alive sps || ! alive nqptp; then
@@ -222,6 +256,10 @@ case "$operation" in
       log "supervisor restart attempt $((count+1))"
       echo "$(date) restart attempt $((count+1))" >> "$R/logs/supervisor.log"
       sleep $((count*2+1)); launch_pair
+    elif [ "$(cat "$R/state/retries" 2>/dev/null || echo 0)" -gt 0 ]; then
+      now=$(cut -d. -f1 /proc/uptime)
+      since=$(cat "$R/state/healthy-since" 2>/dev/null || echo "$now")
+      if [ $((now-since)) -ge 300 ]; then echo 0 > "$R/state/retries"; fi
     fi
     ;;
   read-config) "$BB" sha256sum "$R/config/shairport-sync.conf" | awk '{print $1}'; cat "$R/config/shairport-sync.conf";;

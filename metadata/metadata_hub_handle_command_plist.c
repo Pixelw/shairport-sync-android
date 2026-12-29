@@ -428,6 +428,9 @@ void metadata_hub_handle_command_plist(rtsp_conn_info *conn, const plist_t comma
                 plist_free(metadata_store.supported_commands_plist);
               }
               metadata_store.supported_commands_plist = plist_copy(item_array);
+#ifdef CONFIG_ANDROID_COMPANION
+              sps_companion_update_commands();
+#endif
               // here we have an array of data items
               uint32_t items = plist_array_get_size(item_array);
               if (items != 0) {

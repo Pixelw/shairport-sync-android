@@ -5,6 +5,8 @@
 /* LX04 公共日志适配：Android 默认 logcat，主机默认 stderr。 */
 #include "lx_log.h"
 #include <errno.h>
+#include <stdlib.h>
+#include <unistd.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -15,6 +17,14 @@ static int use_logcat = 1;
 static int use_logcat = 0;
 #endif
 static const char *log_tag = "SPS-main";
+
+void lx_notify_ready(void) {
+  const char *flag = getenv("SPS_READY_FD");
+  if (!flag || strcmp(flag, "3")) return;
+  ssize_t n;
+  do { n = write(3, "R", 1); } while (n < 0 && errno == EINTR);
+  close(3);
+}
 
 int lx_log_init(const char *tag, int *argc, char **argv) {
   int count = 1;

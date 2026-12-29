@@ -53,7 +53,19 @@ static pthread_mutex_t operation_lock = PTHREAD_MUTEX_INITIALIZER, state_lock = 
 static pthread_mutex_t log_lock = PTHREAD_MUTEX_INITIALIZER;
 static volatile sig_atomic_t stopping;
 static int clients, desired, boot_enabled, retries, broken;
-static int64_t retry_at;
+static int64_t retry_at, healthy_since;
+static int initial_start;
+static int wake_pipe[2] = {-1, -1};
+
+/* 仅写入唤醒字节，状态由主循环持锁读取。 */
+static void wake_monitor(int sig) {
+    (void)sig;
+    int saved = errno;
+    char byte = 1;
+    ssize_t n;
+    do { n = write(wake_pipe[1], &byte, 1); } while (n < 0 && errno == EINTR);
+    errno = saved;
+}
 static unsigned char manager_key[32];
 static char version[160], last_error[512];
 typedef struct {
@@ -493,7 +505,7 @@ static int spawn_child(child_t *child) {
     extern char **environ;
     size_t environment_count = 0;
     while (environ[environment_count])environment_count++;
-    char **environment = calloc(environment_count + 4, sizeof(char *));
+    char **environment = calloc(environment_count + 5, sizeof(char *));
     char ipc_env[4096], auth_env[4096], name_env[128];
     if (!environment) {
         free(name);
@@ -504,13 +516,15 @@ static int spawn_child(child_t *child) {
     snprintf(name_env, sizeof(name_env), "SPS_LITERAL_NAME=%s", name ? name : "");
     size_t environment_used = 0;
     for (size_t i = 0; i < environment_count; i++)
-        if (strncmp(environ[i], "SPS_IPC_DIRECTORY=", 18) &&
+        if (strncmp(environ[i], "SPS_READY_FD=", 13) &&
+            strncmp(environ[i], "SPS_IPC_DIRECTORY=", 18) &&
             strncmp(environ[i], "SPS_AUTH_FILE=", 14) &&
             strncmp(environ[i], "SPS_LITERAL_NAME=", 17))
             environment[environment_used++] = environ[i];
     environment[environment_used++] = ipc_env;
     environment[environment_used++] = auth_env;
     environment[environment_used++] = name_env;
+    environment[environment_used++] = "SPS_READY_FD=3";
     char *nq_args[] = {bin, "--log-output=stderr", "--reset-ipc", NULL};
     char *sps_args[] = {bin, "--log-output=stderr", "-c", conf, "--name", name, NULL};
     if (!name || !*name)sps_args[4] = NULL;
@@ -518,6 +532,12 @@ static int spawn_child(child_t *child) {
     if (pipe2(pipes, O_CLOEXEC | O_NONBLOCK)) {
         free(environment);
         free(name);
+        return -1;
+    }
+    int ready[2];
+    if (pipe2(ready, O_CLOEXEC | O_NONBLOCK)) {
+        close(pipes[0]); close(pipes[1]);
+        free(environment); free(name);
         return -1;
     }
     pthread_mutex_lock(&state_lock);
@@ -531,6 +551,9 @@ static int spawn_child(child_t *child) {
         dup2(pipes[1], 2);
         close(pipes[0]);
         close(pipes[1]);
+        close(ready[0]);
+        if (dup2(ready[1], 3) < 0 || fcntl(3, F_SETFD, 0)) _exit(126);
+        if (ready[1] != 3) close(ready[1]);
         execve(bin, child == &nq ? nq_args : sps_args, environment);
         _exit(126);
     }
@@ -544,7 +567,25 @@ static int spawn_child(child_t *child) {
     if (pid < 0)close(pipes[0]);
     free(environment);
     free(name);
-    return pid < 0 ? -1 : 0;
+    close(ready[1]);
+    int result = -1;
+    if (pid > 0) {
+        wake_monitor(0);
+        struct pollfd fd = {ready[0], POLLIN, 0};
+        int64_t end = millis() + (child == &nq ? 2500 : 4000);
+        while (!stopping) {
+            int left = (int)(end - millis());
+            if (left <= 0) break;
+            int r = poll(&fd, 1, left);
+            if (r < 0 && errno == EINTR) continue;
+            char byte;
+            if (r > 0 && read(fd.fd, &byte, 1) == 1 && byte == 'R') result = 0;
+            break;
+        }
+    }
+    close(ready[0]);
+    if (result) snprintf(last_error, sizeof(last_error), "%s startup failed or timed out", child->name);
+    return result;
 }
 
 static int alive(child_t *child) {
@@ -613,22 +654,10 @@ static int start_pair(void) {
     snprintf(last_error,sizeof(last_error),"fixed mdnsd start request denied");return -1;
   }
 #endif
-    if (spawn_child(&nq))return -1;
-    int64_t until = millis() + 2500;
-    char owner[4096];
-    snprintf(owner, sizeof(owner), "%s/owner.lock", SPS_IPC);
-    while (millis() < until && alive(&nq) && access(owner, F_OK))nap(20);
-    if (!alive(&nq) || access(owner, F_OK)) {
-        snprintf(last_error, sizeof(last_error), "NQPTP startup failed; inspect nqptp log");
+    if (spawn_child(&nq) || !alive(&nq) || spawn_child(&sps)) {
         stop_pair();
         return -1;
     }
-    if (spawn_child(&sps)) {
-        stop_pair();
-        return -1;
-    }
-    until = millis() + 4000;
-    while (millis() < until && alive(&sps) && !bridge_ready())nap(30);
     if (!alive(&sps) || !alive(&nq) || !bridge_ready()) {
         snprintf(last_error, sizeof(last_error),
                  "SPS startup failed or bridge port occupied; inspect sps log");
@@ -637,19 +666,63 @@ static int start_pair(void) {
     }
     size_t n;
     char *conf = read_file("config/shairport-sync.conf", 262144, &n);
-    if (!conf)return -1;
+    if (!conf) { stop_pair(); return -1; }
     char hash[65];
     hash_bytes(conf, n, hash);
-    int ok = write_text("state/applied-config", hash);
+    int ok = atomic_write("backup/last-good.conf", conf, n);
+    if (!ok) ok = write_text("state/applied-config", hash);
     free(conf);
     char *name = read_file("config/name", 63, NULL);
     if (write_text("state/applied-name", name ? name : ""))ok = -1;
     free(name);
     if (!ok) {
         last_error[0] = 0;
+        healthy_since = millis();
         event("supervisor", "receiver ready", 0);
+    } else {
+        snprintf(last_error, sizeof(last_error), "cannot persist applied configuration");
+        stop_pair();
     }
     return ok;
+}
+
+/* 独立保存多次后仍以实际运行过的配置为回退点。 */
+static int restart_with_rollback(void) {
+    size_t n;
+    char *previous = read_file("backup/last-good.conf", 262144, &n);
+    char *applied = read_file("state/applied-config", 64, NULL);
+    char hash[65];
+    if (previous) hash_bytes(previous, n, hash);
+    int valid = previous && applied && !strcmp(hash, applied);
+    free(applied);
+    size_t size;
+    char *current = read_file("config/shairport-sync.conf", 262144, &size);
+    int changed = valid && current && (size != n || memcmp(current, previous, n));
+    free(current);
+    int result = -1;
+    char marker[4096];
+    path(marker, sizeof(marker), "state/config-transaction");
+    if (changed && (atomic_write("backup/config-save", previous, n) ||
+                    write_text("state/config-transaction", "apply"))) {
+        snprintf(last_error, sizeof(last_error), "cannot prepare rollback");
+        goto done;
+    }
+    if (stop_pair()) {
+        if (changed) unlink(marker);
+        goto done;
+    }
+    result = start_pair();
+    if (changed && result) {
+        if (stop_pair() || atomic_write("config/shairport-sync.conf", previous, n) || start_pair()) {
+            snprintf(last_error, sizeof(last_error), "configuration rollback failed");
+            goto done;
+        }
+        snprintf(last_error, sizeof(last_error), "configuration apply failed; previous configuration restored");
+    }
+    if (changed) unlink(marker);
+done:
+    free(previous);
+    return result;
 }
 
 static int save_desired(int value) {
@@ -788,11 +861,11 @@ static char *execute(plist_t request, char *error, size_t capacity) {
         if (!ok)ok = stop_pair();
     }
     else if (!strcmp(op, "start") || !strcmp(op, "restart")) {
+        initial_start = 0;
         retries = 0;
         broken = 0;
         ok = save_desired(1);
-        if (!ok && !strcmp(op, "restart"))ok = stop_pair();
-        if (!ok)ok = start_pair();
+        if (!ok) ok = !strcmp(op, "restart") ? restart_with_rollback() : start_pair();
         if (ok) {
             broken = 1;
             retry_at = millis() + 2000;
@@ -993,7 +1066,12 @@ static void *supervise(void *unused) {
     (void) unused;
     while (!stopping) {
         if (!pthread_mutex_trylock(&operation_lock)) {
-            if (desired && (!alive(&sps) || !alive(&nq))) {
+            if (desired && alive(&sps) && alive(&nq)) {
+                initial_start = 0;
+                if (healthy_since && millis() - healthy_since >= 300000) retries = 0;
+                broken = 0;
+            } else if (desired) {
+                healthy_since = 0;
                 int64_t now = millis();
                 if (!broken) {
                     broken = 1;
@@ -1007,7 +1085,9 @@ static void *supervise(void *unused) {
                         event("supervisor", last_error, 1);
                     }
                     else {
-                        retries++;
+                        // 首次开机拉起不消耗故障恢复次数。
+                        if (initial_start) initial_start = 0;
+                        else retries++;
                         event("supervisor", "receiver start attempt", retries);
                         if (!start_pair()) { broken = 0; }
                         else
@@ -1017,7 +1097,7 @@ static void *supervise(void *unused) {
             }
             pthread_mutex_unlock(&operation_lock);
         }
-        nap(100);
+        nap(1000);
     }
     return NULL;
 }
@@ -1025,6 +1105,7 @@ static void *supervise(void *unused) {
 static void signal_stop(int s) {
     (void) s;
     stopping = 1;
+    wake_monitor(s);
 }
 
 static int read_key(void) {
@@ -1175,6 +1256,7 @@ int main(int argc, char **argv) {
     char *boot = read_file("state/boot", 16, NULL), *want = read_file("state/desired", 16, NULL);
     boot_enabled = boot && !strncmp(boot, "on", 2);
     desired = (boot_enabled || same_boot) && want && !strncmp(want, "running", 7);
+    initial_start = desired;
     free(boot);
     free(want);
     if (*boot_id && write_text("state/boot-id", boot_id))return 1;
@@ -1187,6 +1269,8 @@ int main(int argc, char **argv) {
         perror("management listener");
         return 1;
     }
+    if (pipe2(wake_pipe, O_CLOEXEC | O_NONBLOCK)) return 1;
+    signal(SIGCHLD, wake_monitor);
     signal(SIGTERM, signal_stop);
     signal(SIGINT, signal_stop);
     event("supervisor", "manager started", 0);
@@ -1195,8 +1279,16 @@ int main(int argc, char **argv) {
     while (!stopping) {
         monitor(&sps);
         monitor(&nq);
-        struct pollfd waiting = {server, POLLIN, 0};
-        if (poll(&waiting, 1, 25) > 0) {
+        pthread_mutex_lock(&state_lock);
+        struct pollfd waiting[] = {{server, POLLIN, 0}, {wake_pipe[0], POLLIN, 0},
+                                   {sps.pipe, POLLIN, 0}, {nq.pipe, POLLIN, 0}};
+        pthread_mutex_unlock(&state_lock);
+        if (poll(waiting, 4, -1) < 0) continue;
+        if (waiting[1].revents) {
+            char bytes[128];
+            while (read(wake_pipe[0], bytes, sizeof(bytes)) > 0) {}
+        }
+        if (waiting[0].revents & POLLIN) {
             int fd = accept4(server, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
             if (fd >= 0) {
                 setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));

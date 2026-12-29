@@ -11,7 +11,6 @@ import java.io.DataOutputStream
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.nio.ByteBuffer
 import java.util.concurrent.ArrayBlockingQueue
 
 /** 独立 IO 线程：只连接本机 root SPS，队列有界且从不阻塞界面。 */
@@ -89,17 +88,19 @@ internal class CompanionConnection(context: Context, private val listener: Liste
                     val length = input.readInt()
                     if (length < 0 || length > 4 * 1024 * 1024 + 8 ||
                         ((type == 1 || type == 4) && length > 65536)) throw IOException("Invalid frame length")
+                    if (type == 2 && length >= 8) {
+                        // 代次单独读取，避免复制整张封面。
+                        val generation = input.readLong()
+                        val art = ByteArray(length - 8)
+                        input.readFully(art)
+                        listener.cover(generation, art)
+                        continue
+                    }
                     val bytes = ByteArray(length)
                     input.readFully(bytes)
                     if (type == 1) {
                         listener.state(JSONObject(String(bytes, Charsets.UTF_8)))
                         ready = true; delay = 1000
-                    } else if (type == 2 && length >= 8) {
-                        val buffer = ByteBuffer.wrap(bytes)
-                        val generation = buffer.long
-                        val art = ByteArray(length - 8)
-                        buffer.get(art)
-                        listener.cover(generation, art)
                     } else if (type == 4) {
                         listener.result(JSONObject(String(bytes, Charsets.UTF_8)))
                     } else throw IOException("Unknown frame type")

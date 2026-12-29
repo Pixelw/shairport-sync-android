@@ -226,8 +226,7 @@ static void num(plist_t p, const char *key, uint64_t value) {
   plist_dict_set_item(p, key, plist_new_uint(value));
 }
 
-static uint32_t commands(const metadata_bundle *m, int available) {
-  if (!available) return 0;
+static uint32_t parse_commands(const metadata_bundle *m) {
   if (!m->supported_commands_plist) return 0x33; /* play/pause/next/previous，尚未声明则尝试。 */
   uint32_t mask = 0;
   for (uint32_t i = 0; i < plist_array_get_size(m->supported_commands_plist) && i < 128; ++i) {
@@ -247,6 +246,10 @@ static uint32_t commands(const metadata_bundle *m, int available) {
     }
   }
   return mask & 0x33;
+}
+
+void sps_companion_update_commands(void) {
+  metadata_store.companion_commands = parse_commands(&metadata_store);
 }
 
 /* 用 try-lock 获取完整快照，不让 UI 反向阻塞实时工作；此处不执行 socket IO。 */
@@ -299,7 +302,8 @@ static plist_t snapshot(void) {
   num(p, "connection", present ? conn->connection_number : 0);
   num(p, "positionMs", position); num(p, "durationMs", duration);
   num(p, "positionValid", valid);
-  num(p, "controls", commands(m, present && !stopped && conn->event_channel_fd > 0));
+  uint32_t mask = m->supported_commands_plist ? m->companion_commands : 0x33;
+  num(p, "controls", present && !stopped && conn->event_channel_fd > 0 ? mask : 0);
   pthread_rwlock_unlock(&metadata_hub_re_lock);
   pthread_rwlock_unlock(&principal_conn_lock);
   pthread_mutex_lock(&image_lock);
