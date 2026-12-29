@@ -14,6 +14,11 @@ import java.security.SecureRandom
 class ProvisioningReceiver : BroadcastReceiver() {
     /** 在应用自己的 UID 下初始化材料，设备端 root 安装程序随后在设备内复制。 */
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == "org.shairport.sync.android.DISABLE_COMPANION") {
+            context.getSharedPreferences("companion", 0).edit { putBoolean("enabled", false); putBoolean("inactive", true) }
+            context.stopService(Intent(context, SPSCompanionService::class.java))
+            return
+        }
         val initialize = intent.action == "org.shairport.sync.android.INITIALIZE_PLAN_B"
         val enable = intent.action == "org.shairport.sync.android.ENABLE_PLAN_B"
         if (!initialize && !enable) return
@@ -38,6 +43,7 @@ class ProvisioningReceiver : BroadcastReceiver() {
                     try { output.write("1\n".toByteArray()); marker.finishWrite(output) }
                     catch (error: Exception) { marker.failWrite(output); throw error }
                     context.getSharedPreferences("manager", 0).edit { putBoolean("authorized", true) }
+                    context.getSharedPreferences("companion", 0).edit { remove("inactive") }
                     context.startForegroundService(Intent(context, SPSCompanionService::class.java))
                 } catch (_: Exception) {
                     Log.e("SPS-provision", "Plan B 初始化失败；请重新执行电脑修复脚本")

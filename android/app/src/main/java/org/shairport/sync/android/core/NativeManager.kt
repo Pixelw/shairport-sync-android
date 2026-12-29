@@ -112,7 +112,9 @@ internal class NativeManager(context: Context) {
         if (!key.exists()) { val bytes = ByteArray(32); SecureRandom().nextBytes(bytes); key.writeBytes(bytes) }
         File(stage, "bridge.key").writeBytes(key.readBytes())
         File(stage, "config-check").setExecutable(true, true)
-        return try { operation("install", stage.absolutePath, manifest.getString("version")) }
+        return try { operation("install", stage.absolutePath, manifest.getString("version")).also {
+            app.startForegroundService(android.content.Intent(app, SPSCompanionService::class.java))
+        } }
         finally { stage.deleteRecursively() }
     }
 

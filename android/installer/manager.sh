@@ -198,7 +198,7 @@ case "$operation" in
     ;;
   install)
     stage=$1; version=$2
-    case "$stage" in /data/user/0/org.shairport.sync.android/files/installer-stage|/data/data/org.shairport.sync.android/files/installer-stage) ;; *) exit 1;; esac
+    case "$stage" in /data/user/0/tech.pixelw.homevision/files/installer-stage|/data/data/tech.pixelw.homevision/files/installer-stage|/data/user/0/org.shairport.sync.android/files/installer-stage|/data/data/org.shairport.sync.android/files/installer-stage) ;; *) exit 1;; esac
     case "$version" in *[!a-zA-Z0-9._-]*|'') exit 1;; esac
     [ ! -L "$stage" ] || exit 1
     (cd "$stage"; "$BB" sha256sum -c SHA256SUMS) >/dev/null

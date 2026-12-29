@@ -4,7 +4,9 @@ set -eu
 umask 077
 R=/data/adb/shairport-sync-android
 S=/data/local/tmp/sps-planb-install
-APP=/data/user/0/org.shairport.sync.android/files
+HOST_APP=org.shairport.sync.android
+case "${1:-}" in org.shairport.sync.android|tech.pixelw.homevision) HOST_APP=$1; shift;; esac
+APP=/data/user/0/${HOST_APP}/files
 BIN=/system/bin/sps-managerd
 RC=/system/etc/init/sps-manager.rc
 fail() { echo "ERROR: $*" >&2; exit 1; }
@@ -60,12 +62,12 @@ stop_installed() {
   fi
 }
 initialize_app() {
-  [ -d /data/user/0/org.shairport.sync.android ] && [ ! -L /data/user/0/org.shairport.sync.android ] || fail 'APK must be installed'
-  am broadcast -a org.shairport.sync.android.INITIALIZE_PLAN_B -n org.shairport.sync.android/.core.ProvisioningReceiver >/dev/null
+  [ -d /data/user/0/${HOST_APP} ] && [ ! -L /data/user/0/${HOST_APP} ] || fail 'APK must be installed'
+  am broadcast -a org.shairport.sync.android.INITIALIZE_PLAN_B -n "$HOST_APP"/org.shairport.sync.android.core.ProvisioningReceiver >/dev/null
   i=0
   while [ ! -f "$APP/manager.key" ] || [ ! -f "$APP/bridge.key" ]; do i=$((i+1)); [ "$i" -lt 20 ] || fail 'app initialization timed out'; sleep 1; done
   [ -d "$APP" ] && [ ! -L "$APP" ] || fail 'unsafe app private directory'
-  app_uid=$(stat -c %u /data/user/0/org.shairport.sync.android)
+  app_uid=$(stat -c %u /data/user/0/${HOST_APP})
   [ "$(stat -c %u "$APP")" = "$app_uid" ] || fail 'app private directory owner mismatch'
   for name in bridge manager; do
     [ ! -L "$APP/$name.key" ] && [ "$(stat -c %s "$APP/$name.key")" = 32 ] && [ "$(stat -c %u "$APP/$name.key")" = "$app_uid" ] && [ "$(stat -c %h "$APP/$name.key")" = 1 ] || fail 'invalid app credential file'
@@ -77,8 +79,13 @@ initialize_app() {
   done
 }
 enable_app() {
+  other=org.shairport.sync.android
+  [ "$HOST_APP" != "$other" ] || other=tech.pixelw.homevision
+  if [ -d "/data/user/0/$other" ]; then
+    am broadcast -a org.shairport.sync.android.DISABLE_COMPANION -n "$other"/org.shairport.sync.android.core.ProvisioningReceiver >/dev/null
+  fi
   # 提前固定 Plan B 路由，首次策略重启期间连接失败也不能回退到 App su 后端。
-  am broadcast -a org.shairport.sync.android.ENABLE_PLAN_B -n org.shairport.sync.android/.core.ProvisioningReceiver >/dev/null
+  am broadcast -a org.shairport.sync.android.ENABLE_PLAN_B -n "$HOST_APP"/org.shairport.sync.android.core.ProvisioningReceiver >/dev/null
   i=0; while [ ! -f "$APP/plan-b" ]; do i=$((i+1)); [ "$i" -lt 15 ] || fail 'app mode activation timed out'; sleep 1; done
 }
 operation=${1:-preflight}; shift || true

@@ -114,6 +114,13 @@ import kotlinx.coroutines.withContext
 import org.shairport.sync.android.R
 import org.shairport.sync.android.core.SPSCompanionService
 import org.shairport.sync.android.feature.settings.SettingsV2Activity
+import androidx.compose.foundation.combinedClickable
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.channels.awaitClose
 import java.util.Date
 import java.util.Locale
 import kotlin.math.exp
@@ -125,8 +132,6 @@ class PlayerV2Activity : ComponentActivity(), SPSCompanionService.Observer {
     private var bound = false
     private var automatic = false
     private var sessionObserved = false
-    private var screen by mutableStateOf(DisplaySnapshot())
-    private val controlsState = mutableStateOf(ControlsSnapshot())
     private val binding = object : ServiceConnection {
         /** 绑定成功后订阅服务主线程快照。 */
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
@@ -138,10 +143,7 @@ class PlayerV2Activity : ComponentActivity(), SPSCompanionService.Observer {
         override fun onServiceDisconnected(name: ComponentName) {
             service?.unobserve(this@PlayerV2Activity)
             service = null
-            controlsState.value = controlsState.value.copy(
-                previous = false, transport = false, next = false,
-                message = "与 SPS 的连接已中断"
-            )
+
         }
     }
 
@@ -149,6 +151,11 @@ class PlayerV2Activity : ComponentActivity(), SPSCompanionService.Observer {
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (getSharedPreferences("companion", 0).getBoolean("inactive", false)) {
+            android.widget.Toast.makeText(this, "接收服务由另一应用管理", android.widget.Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
         automatic = savedInstanceState?.getBoolean("automatic")
             ?: intent.getBooleanExtra("automatic", false)
         sessionObserved = savedInstanceState?.getBoolean("sessionObserved") ?: false
@@ -170,9 +177,9 @@ class PlayerV2Activity : ComponentActivity(), SPSCompanionService.Observer {
             }
         })
         setContent {
-            PlayerScreen(screen, controlsState, openSettings = {
+            PlayerRoute(openSettings = {
                 startActivity(Intent(this, SettingsV2Activity::class.java))
-            }) { service?.command(it) }
+            })
         }
         if (!automatic && !getSharedPreferences("manager", 0).getBoolean("seen", false)) {
             startActivity(Intent(this, SettingsV2Activity::class.java))
@@ -198,6 +205,7 @@ class PlayerV2Activity : ComponentActivity(), SPSCompanionService.Observer {
     /** 页面可见时绑定并订阅后台监听服务。 */
     override fun onStart() {
         super.onStart()
+        if (isFinishing) return
         bound =
             bindService(Intent(this, SPSCompanionService::class.java), binding, BIND_AUTO_CREATE)
     }
@@ -224,6 +232,32 @@ class PlayerV2Activity : ComponentActivity(), SPSCompanionService.Observer {
         }
         // 会话结束前或宽限期内已打开的页面都应退出；结束后新开的等待页不受旧超时影响。
         if (!expired && state != null && state.session.isNotEmpty()) sessionObserved = true
+    }
+}
+
+private data class PlayerSnapshot(val display: DisplaySnapshot = DisplaySnapshot(), val controls: ControlsSnapshot = ControlsSnapshot())
+
+/** 播放数据仓库，仅在有可见播放器时订阅进度。 */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+private class PlayerRepository {
+    val snapshots = SPSCompanionService.active.flatMapLatest { current ->
+        if (current == null) flowOf(PlayerSnapshot()) else callbackFlow {
+            val observer = object : SPSCompanionService.Observer {
+                /** 将服务变化转换为界面快照。 */
+                override fun changed() { trySend(snapshot(current)) }
+            }
+            current.observe(observer)
+            awaitClose { current.unobserve(observer) }
+        }.conflate()
+    }
+
+    fun command(value: String) { SPSCompanionService.active.value?.command(value) }
+
+    suspend fun lyrics(track: LyricsTrack?) = track?.loadLyrics().orEmpty()
+
+    private fun snapshot(current: SPSCompanionService): PlayerSnapshot {
+        val state = current.playback()
+        val expired = current.expired()
         val waiting = state == null || expired || state.session.isEmpty()
         val online = current.connected()
         val stopped = waiting || !online || state?.state == "stopped"
@@ -233,7 +267,7 @@ class PlayerV2Activity : ComponentActivity(), SPSCompanionService.Observer {
         val device = state?.device.orEmpty()
         val senderDisconnected = !waiting &&
             (state.connection == 0 || (state.connection < 0 && state.state == "stopped"))
-        screen = DisplaySnapshot(
+        val display = DisplaySnapshot(
             title = if (waiting) "等待 AirPlay" else state!!.title.ifEmpty { "未知歌曲" },
             artist = if (waiting) "Shairport Sync Android" else state!!.artist.takeUnless { it.isBlank() },
             artwork = if (waiting) null else current.artwork(),
@@ -242,7 +276,7 @@ class PlayerV2Activity : ComponentActivity(), SPSCompanionService.Observer {
                     it.artist.isNotBlank() && it.duration > 0
             }?.let { LyricsTrack(it.title.trim(), it.artist.trim(), it.duration) }
         )
-        controlsState.value = ControlsSnapshot(
+        val controls = ControlsSnapshot(
             position = if (waiting) 0 else state!!.positionAt(
                 SystemClock.elapsedRealtime(),
                 online
@@ -261,7 +295,29 @@ class PlayerV2Activity : ComponentActivity(), SPSCompanionService.Observer {
                 else -> device.ifBlank { "未知投放设备" }
             }
         )
+        return PlayerSnapshot(display, controls)
     }
+}
+
+/** 共享播放器状态，切歌自动取消旧歌词请求。 */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+private class PlayerViewModel(private val repository: PlayerRepository) : ViewModel() {
+    val state = repository.snapshots.stateIn(viewModelScope, SharingStarted.WhileSubscribed(), PlayerSnapshot())
+    val lyrics = state.map { it.display.track }.distinctUntilChanged().mapLatest { track ->
+        track to repository.lyrics(track)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(), null to emptyList<Lyric>())
+    fun command(value: String) = repository.command(value)
+}
+
+/** 宿主提供设置入口与长按行为，后台服务的生命周期独立于播放器。 */
+@Composable
+fun PlayerRoute(openSettings: () -> Unit, onLongPress: (() -> Unit)? = null) {
+    val model = viewModel<PlayerViewModel> { PlayerViewModel(PlayerRepository()) }
+    val state by model.state.collectAsStateWithLifecycle()
+    val lyrics by model.lyrics.collectAsStateWithLifecycle()
+    val controls = androidx.compose.runtime.rememberUpdatedState(state.controls)
+    PlayerScreen(state.display, controls, openSettings, onLongPress,
+        if (lyrics.first == state.display.track) lyrics.second else emptyList(), model::command)
 }
 
 private data class DisplaySnapshot(
@@ -287,6 +343,8 @@ private fun PlayerScreen(
     state: DisplaySnapshot,
     controlsState: State<ControlsSnapshot>,
     openSettings: () -> Unit,
+    onLongPress: (() -> Unit)?,
+    lyrics: List<Lyric>,
     command: (String) -> Unit
 ) {
     var controls by rememberSaveable { mutableStateOf(false) }
@@ -319,7 +377,8 @@ private fun PlayerScreen(
                     }
                 }
             }
-            .clickable(
+            .combinedClickable(
+                onLongClick = onLongPress,
                 interactionSource = remember { MutableInteractionSource() }, indication = null,
                 onClickLabel = if (controls) "隐藏播放控件" else "显示播放控件",
                 onClick = toggleControls
@@ -338,11 +397,6 @@ private fun PlayerScreen(
             .background(Color.Black.copy(alpha = .18f)))
         // 子按钮会消费点击（禁用时也消费），背景只处理非按钮区域的显隐切换。
         // 切换曲目时同时丢弃旧状态与请求，控制界面切换不影响查询。
-        val lyrics = key(state.track) {
-            produceState<List<Lyric>>(emptyList()) {
-                value = state.track?.loadLyrics().orEmpty()
-            }.value
-        }
         PlayerLayout(state, controlsState, controls, clock, lyrics) {
             interaction()
             command(it)
@@ -370,7 +424,8 @@ private fun PlayerScreen(
         if (!controls) Box(
             Modifier
                 .fillMaxSize()
-                .clickable(
+                .combinedClickable(
+                    onLongClick = onLongPress,
                     interactionSource = remember { MutableInteractionSource() }, indication = null,
                     onClickLabel = "显示播放控件", role = Role.Button, onClick = toggleControls
                 )

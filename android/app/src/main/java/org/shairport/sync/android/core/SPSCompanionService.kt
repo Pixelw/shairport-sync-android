@@ -26,6 +26,13 @@ import org.shairport.sync.android.feature.settings.SettingsV2Activity
 
 /** 常驻桥接服务；生命周期与原生 SPS/NQPTP 完全独立。 */
 class SPSCompanionService : Service(), CompanionConnection.Listener {
+    internal companion object {
+        private const val METADATA_GRACE_MS = 2_000L
+        val active = kotlinx.coroutines.flow.MutableStateFlow<SPSCompanionService?>(null)
+    }
+
+    private val host get() = application as? ReceiverHost
+
     /** 播放页订阅的主线程状态观察接口。 */
     internal interface Observer {
         /** 播放状态或超时发生变化。 */
@@ -97,6 +104,7 @@ class SPSCompanionService : Service(), CompanionConnection.Listener {
         connection.start()
         systemVolume = SystemVolumeEndpoint(this, getSystemService(AudioManager::class.java))
         systemVolume.start()
+        active.value = this
         scheduleTick()
     }
 
@@ -108,6 +116,7 @@ class SPSCompanionService : Service(), CompanionConnection.Listener {
 
     /** 关闭 socket 唤醒 IO，并移除本服务注册的回调。 */
     override fun onDestroy() {
+        active.value = null
         systemVolume.close()
         destroyed = true
         save()
@@ -119,7 +128,7 @@ class SPSCompanionService : Service(), CompanionConnection.Listener {
 
     private fun notification(): Notification {
         val open = PendingIntent.getActivity(this, 0,
-            Intent(this, PlayerV2Activity::class.java).putExtra("automatic", false),
+            host?.playerIntent(false) ?: Intent(this, PlayerV2Activity::class.java).putExtra("automatic", false),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, "companion").setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Shairport Sync Android").setContentText("正在监听本机 AirPlay 播放状态")
@@ -148,6 +157,7 @@ class SPSCompanionService : Service(), CompanionConnection.Listener {
     }
 
     private fun notifyObservers() {
+        host?.playbackChanged(state?.session.orEmpty(), connected && state?.state == "playing", lifecycle.expired)
         if (observers.isNotEmpty()) ArrayList(observers).forEach { it.changed() }
         scheduleTick()
     }
@@ -237,7 +247,9 @@ class SPSCompanionService : Service(), CompanionConnection.Listener {
             if (!terminal && next.cover == 0L) artwork = null
             val launch = lifecycle.update(next.session, next.state, SystemClock.elapsedRealtime())
             if (changed || launch || SystemClock.elapsedRealtime() - lastSaved >= 5000) save()
-            if (launch && observers.isEmpty() && !SettingsV2Activity.visible) {
+            if (launch && host != null) {
+                host?.requestPlayer(next.session)
+            } else if (launch && observers.isEmpty() && !SettingsV2Activity.visible) {
                 val intent = Intent(this, PlayerV2Activity::class.java).putExtra("automatic", true)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 startActivity(intent)
@@ -302,7 +314,5 @@ class SPSCompanionService : Service(), CompanionConnection.Listener {
         }
     }
 
-    private companion object {
-        const val METADATA_GRACE_MS = 2_000L
-    }
+
 }
