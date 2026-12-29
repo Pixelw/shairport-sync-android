@@ -4,7 +4,6 @@ set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 PAYLOAD="$HERE/payload"
 STAGE=/data/local/tmp/sps-planb-install
-HOST_APP=org.shairport.sync.android
 SERIAL= CONNECT= COMMAND=install
 fail() { echo "ERROR: $*" >&2; exit 1; }
 if [ -n "${ADB:-}" ]; then [ -x "$ADB" ] || fail 'ADB is not executable'
@@ -14,11 +13,10 @@ elif [ -n "${ANDROID_SDK_ROOT:-}" ] && [ -x "$ANDROID_SDK_ROOT/platform-tools/ad
 else ADB=$(command -v adb || true); [ -n "$ADB" ] || fail 'Install Android platform-tools: https://developer.android.com/tools/releases/platform-tools'; fi
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --homevision) HOST_APP=tech.pixelw.homevision; shift;;
     --serial|-s) [ "$#" -ge 2 ] || fail 'missing serial'; SERIAL=$2; shift 2;;
     --connect) [ "$#" -ge 2 ] || fail 'missing address'; CONNECT=$2; shift 2;;
     install|repair|status|start|stop|restart|logs|config-pull|config-push|uninstall|rollback) COMMAND=$1; shift; break;;
-    --help|-h) echo 'Usage: install.sh [--homevision] [--serial SERIAL | --connect HOST:PORT] [install|repair|status|start|stop|restart|logs [COMPONENT]|config-pull FILE|config-push FILE [SHA256|current] [yes|no]|uninstall [--clear-config] [--clear-logs] [--clear-auth]|rollback]'; exit 0;;
+    --help|-h) echo 'Usage: install.sh [--serial SERIAL | --connect HOST:PORT] [install|repair|status|start|stop|restart|logs [COMPONENT]|config-pull FILE|config-push FILE [SHA256|current] [yes|no]|uninstall [--clear-config] [--clear-logs] [--clear-auth]|rollback]'; exit 0;;
     *) fail 'unknown option; use --help';;
   esac
 done
@@ -42,7 +40,7 @@ root_ready() {
   if [ "$("$ADB" -s "$SERIAL" shell id -u | tr -d '\r')" != 0 ]; then "$ADB" -s "$SERIAL" root; wait_link; fi
   [ "$("$ADB" -s "$SERIAL" shell id -u | tr -d '\r')" = 0 ] || fail 'device does not provide root ADB'
 }
-device() { "$ADB" -s "$SERIAL" shell /system/bin/sh "$STAGE/device-install.sh" "$HOST_APP" "$@"; }
+device() { "$ADB" -s "$SERIAL" shell /system/bin/sh "$STAGE/device-install.sh" "$@"; }
 try_rw() {
   "$ADB" -s "$SERIAL" remount || true
   if ! "$ADB" -s "$SERIAL" shell test -w /system/etc/init; then "$ADB" -s "$SERIAL" shell mount -o remount,rw / || true; fi
@@ -63,7 +61,7 @@ case "$COMMAND" in
     [ "$#" = 0 ] || fail 'unexpected installation arguments'
     device preflight
     ensure_rw
-    if [ "$HOST_APP" = org.shairport.sync.android ]; then "$ADB" -s "$SERIAL" install -r "$PAYLOAD/app.apk"; fi
+    "$ADB" -s "$SERIAL" install -r "$PAYLOAD/app.apk"
     if ! device "$COMMAND"; then device rollback || true; fail 'installation failed; inspect rollback output and retained receipt'; fi
     echo 'Rebooting to load and verify the independent init service...'
     "$ADB" -s "$SERIAL" reboot
@@ -94,7 +92,7 @@ case "$COMMAND" in
   logs) [ "$#" -le 1 ] || fail 'too many arguments'; component=${1:-supervisor}; case "$component" in sps|nqptp|install|supervisor) device logs "$component";; *) fail 'invalid component';; esac;;
   config-pull)
     [ "$#" = 1 ] || fail 'config-pull requires a local destination file'
-    "$ADB" -s "$SERIAL" exec-out /system/bin/sh "$STAGE/device-install.sh" "$HOST_APP" config-pull > "$1.next" || { echo 'Download failed; destination was not replaced' >&2; exit 1; }
+    "$ADB" -s "$SERIAL" exec-out /system/bin/sh "$STAGE/device-install.sh" config-pull > "$1.next" || { echo 'Download failed; destination was not replaced' >&2; exit 1; }
     mv -f "$1.next" "$1";;
   config-push)
     [ "$#" -ge 1 ] && [ "$#" -le 3 ] || fail 'config-push requires FILE [SHA256|current] [yes|no]'

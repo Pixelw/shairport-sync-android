@@ -21,7 +21,6 @@ import androidx.core.content.edit
 import org.json.JSONException
 import org.json.JSONObject
 import org.shairport.sync.android.R
-import org.shairport.sync.android.feature.dashboard.PlayerV2Activity
 import org.shairport.sync.android.feature.settings.SettingsV2Activity
 
 /** 常驻桥接服务；生命周期与原生 SPS/NQPTP 完全独立。 */
@@ -126,9 +125,11 @@ class SPSCompanionService : Service(), CompanionConnection.Listener {
         super.onDestroy()
     }
 
+    private fun standaloneIntent() = checkNotNull(packageManager.getLaunchIntentForPackage(packageName))
+
     private fun notification(): Notification {
         val open = PendingIntent.getActivity(this, 0,
-            host?.playerIntent(false) ?: Intent(this, PlayerV2Activity::class.java).putExtra("automatic", false),
+            host?.playerIntent(false) ?: standaloneIntent().putExtra("automatic", false),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, "companion").setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Shairport Sync Android").setContentText("正在监听本机 AirPlay 播放状态")
@@ -248,9 +249,9 @@ class SPSCompanionService : Service(), CompanionConnection.Listener {
             val launch = lifecycle.update(next.session, next.state, SystemClock.elapsedRealtime())
             if (changed || launch || SystemClock.elapsedRealtime() - lastSaved >= 5000) save()
             if (launch && host != null) {
-                host?.requestPlayer(next.session)
+                host?.requestPlayer(next.session, SettingsV2Activity.visible)
             } else if (launch && observers.isEmpty() && !SettingsV2Activity.visible) {
-                val intent = Intent(this, PlayerV2Activity::class.java).putExtra("automatic", true)
+                val intent = standaloneIntent().putExtra("automatic", true)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 startActivity(intent)
             }

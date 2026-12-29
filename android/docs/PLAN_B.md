@@ -102,3 +102,7 @@ python3 android/scripts/package_planb.py --selinux android/outputs/planb/selinux
 ```
 
 自有管理代码采用 MIT；静态链接的第三方组件沿用各自许可证，见 NOTICE.md 和 licenses。source 包含管理进程源码、构建入口及可重新链接的对象文件；依赖源码和版本见仓库 android/dependencies.lock.json 与原生构建说明。项目源仓库为 https://github.com/Pixelw/shairport-sync-android ，当前任务新增实现以安装包 source 中的源文件为准。
+
+## HomeVision 宿主
+
+打包时向 package_planb.py 提供签名后的 HomeVision Release APK 和 --homevision。该选项生成独立的 HomeVision-PlanB-armv7-api27.zip，设备脚本固定使用 tech.pixelw.homevision 的私有目录和接收组件。独立版仍使用默认参数。禁止混用两个包的安装器。已有不同宿主时先使用原宿主卸载流程并完成重启，再全新安装，不迁移原配置。两个应用共存时都需升级到支持停用广播的版本。此前的设备验收记录仅适用于独立版。

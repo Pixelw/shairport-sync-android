@@ -12,9 +12,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_11
     }
     sourceSets["main"].apply {
-        java.srcDir("../app/src/main/java")
-        res.srcDir("../app/src/main/res")
-        assets.srcDir(layout.buildDirectory.dir("generated/installerAssets"))
+        assets.srcDir(layout.buildDirectory.dir("generated/installerAssets").get().asFile)
     }
 }
 dependencies {

@@ -18,10 +18,13 @@ def main():
     parser.add_argument('--apk', type=Path, required=True)
     parser.add_argument('--selinux', type=Path, required=True,
                         help='build_planb_selinux.py generated candidate directory')
+    parser.add_argument('--homevision', action='store_true', help='Package the HomeVision APK and target its private app directory')
     args = parser.parse_args()
     output = ROOT/'outputs/planb'
     output.mkdir(parents=True, exist_ok=True)
     bundle = output/'Shairport-Sync-Android-0.3.0-PlanB-SELinux-candidate-armv7-api27'
+    if args.homevision:
+        bundle = output/'HomeVision-PlanB-armv7-api27'
     if bundle.exists():
         shutil.rmtree(bundle)
     payload = bundle/'payload'
@@ -39,6 +42,10 @@ def main():
     shutil.copy2(ROOT/'outputs/armv7-api27/sps-managerd', payload/'sps-managerd')
     for name in ['device-install.sh', 'selinux-device.sh', 'sps-manager.rc']:
         shutil.copy2(ROOT/'planb'/name, payload/name)
+    if args.homevision:
+        # 在生成校验清单之前固定宿主，Windows 与 macOS 使用同一个设备端脚本。
+        script = payload/'device-install.sh'
+        script.write_text(script.read_text().replace('HOST_APP=org.shairport.sync.android', 'HOST_APP=tech.pixelw.homevision', 1))
     policy_manifest = json.loads((args.selinux/'manifest.json').read_text())
     for item in policy_manifest['files']:
         data = (args.selinux/item['file']).read_bytes()

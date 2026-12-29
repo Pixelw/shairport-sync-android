@@ -5,7 +5,7 @@ umask 077
 R=/data/adb/shairport-sync-android
 S=/data/local/tmp/sps-planb-install
 HOST_APP=org.shairport.sync.android
-case "${1:-}" in org.shairport.sync.android|tech.pixelw.homevision) HOST_APP=$1; shift;; esac
+
 APP=/data/user/0/${HOST_APP}/files
 BIN=/system/bin/sps-managerd
 RC=/system/etc/init/sps-manager.rc
@@ -92,6 +92,10 @@ operation=${1:-preflight}; shift || true
 case "$operation" in
   preflight)
     check_payload
+    if [ -f "$R/state/planb-owned" ]; then
+      previous=$(cat "$R/state/host-app" 2>/dev/null || echo org.shairport.sync.android)
+      [ "$previous" = "$HOST_APP" ] || fail 'uninstall previous host before changing applications'
+    fi
     [ ! -e "$R/current" ] || [ -L "$R/current" ] || fail 'invalid current version reference'
     if [ -L "$R/current" ] && [ ! -f "$R/state/planb-owned" ]; then fail 'existing Plan A installation is not adopted'; fi
     for file in "$BIN" "$RC"; do [ ! -e "$file" ] || [ -f "$R/state/planb-owned" ] || fail "foreign system entry exists: $file"; done
@@ -135,6 +139,7 @@ case "$operation" in
     phase prepared
     stop_installed
     policy_prepare
+    printf '%s' "$HOST_APP" | atomic "$R/state/host-app"
     initialize_app
     enable_app
     version=$(cat "$S/version.txt")
@@ -265,7 +270,7 @@ case "$operation" in
       rm -f "$R/state/selinux-owned"
     fi
     rm -rf "$R/backup"
-    rm -f "$R/state/planb-owned" "$R/state/install.phase"
+    rm -f "$R/state/host-app" "$R/state/planb-owned" "$R/state/install.phase"
     policy_restore_mounts
     echo 'Plan B files removed and original policy files restored. Reboot REQUIRED; APK and unselected data retained. Verification state was not changed.'
     ;;

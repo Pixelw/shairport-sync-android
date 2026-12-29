@@ -49,6 +49,11 @@ class SettingsV2Activity : ComponentActivity() {
     /** 启用沉浸式全屏并初始化管理接口和设置主题。 */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (getSharedPreferences("companion", 0).getBoolean("inactive", false)) {
+            android.widget.Toast.makeText(this, "接收服务由另一应用管理", android.widget.Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
         window.enterImmersiveMode()
         manager = NativeManager(applicationContext)
         getSharedPreferences("manager", 0).edit().putBoolean("seen", true).apply()
